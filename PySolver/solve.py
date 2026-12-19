@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait as futures_wait
 
@@ -135,13 +136,27 @@ def _apply_race_cap_env(auto_cap):
     return auto_cap
 
 
-def _run_one_race_attempt(item, attempt_timeout_sec, handles, key):
+class _RaceStopped(Exception):
+    """Raised by a race attempt that was told to stop because another candidate already won."""
+
+
+def _run_one_race_attempt(item, attempt_timeout_sec, handles, key, stop_event=None):
     """One (fwhm, match_cap) candidate's worker process, run inside a ThreadPoolExecutor
     thread — the thread just blocks on subprocess I/O (the real CPU work happens in the
     child process), so plain threads are fine here, no GIL concern. Stores its own Popen
     handle in the shared `handles` dict (keyed by `key`) as its first action, so the
     orchestrator can kill it early the moment a different candidate wins the race.
+
+    `stop_event` closes a race the handle-kill sweep alone can't: an attempt whose thread
+    was already running but hadn't spawned its worker yet when the winner was found would
+    register its handle AFTER the sweep and then run its worker to completion (up to
+    attempt_timeout_sec) — measured 2026-12-18 as 1.8-2.7s of pure waste per solve. The
+    orchestrator sets the event BEFORE sweeping; this function checks it before spawning
+    and again right after registering its handle, so every worker is killed by one side
+    or the other.
     """
+    if stop_event is not None and stop_event.is_set():
+        raise _RaceStopped()
     source, target, max_control_points, label = item
     with tempfile.TemporaryDirectory() as tmpdir:
         in_path = os.path.join(tmpdir, "in.pkl")
@@ -165,6 +180,10 @@ def _run_one_race_attempt(item, attempt_timeout_sec, handles, key):
             env[var] = "1"
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
         handles[key] = proc
+        if stop_event is not None and stop_event.is_set():
+            proc.kill()
+            proc.communicate()
+            raise _RaceStopped()
         try:
             _, stderr = proc.communicate(timeout=attempt_timeout_sec)
         except subprocess.TimeoutExpired:
@@ -208,10 +227,11 @@ def find_transform_race(work_items, attempt_timeout_sec=60.0, overall_budget_sec
     handles = {}
     last_error = None
     winner = None
+    stop_event = threading.Event()
 
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
         futures = {
-            ex.submit(_run_one_race_attempt, item, attempt_timeout_sec, handles, i): i
+            ex.submit(_run_one_race_attempt, item, attempt_timeout_sec, handles, i, stop_event): i
             for i, item in enumerate(work_items)
         }
         pending = set(futures)
@@ -231,8 +251,12 @@ def find_transform_race(work_items, attempt_timeout_sec=60.0, overall_budget_sec
                         last_error = e
         finally:
             # Kill every still-running worker — both losers after a win, and everything if
-            # we're bailing out on the overall budget.
-            for proc in handles.values():
+            # we're bailing out on the overall budget. Event first, then sweep (see
+            # _run_one_race_attempt); list() because attempt threads may still be adding.
+            stop_event.set()
+            for f in pending:
+                f.cancel()
+            for proc in list(handles.values()):
                 if proc.poll() is None:
                     try:
                         proc.kill()
@@ -273,10 +297,16 @@ def find_transform_race_interleaved(fwhm_candidates, detect_fn, match_cap_candid
     detected_by_fwhm = {}
     winner = None
     last_error = None
+    stop_event = threading.Event()
+
+    def _detect_unless_stopped(fwhm):
+        if stop_event.is_set():
+            raise _RaceStopped()
+        return detect_fn(fwhm)
 
     ex = ThreadPoolExecutor(max_workers=max_workers)
     try:
-        detect_futures = {ex.submit(detect_fn, fwhm): fwhm for fwhm in fwhm_candidates}
+        detect_futures = {ex.submit(_detect_unless_stopped, fwhm): fwhm for fwhm in fwhm_candidates}
         pending = set(detect_futures)
         deadline = time.time() + overall_budget_sec
 
@@ -302,7 +332,7 @@ def find_transform_race_interleaved(fwhm_candidates, detect_fn, match_cap_candid
                         label = (candidate_fwhm, match_cap)
                         item = (match_detected, match_catalog, control_points, label)
                         key = ("match", candidate_fwhm, match_cap)
-                        mf = ex.submit(_run_one_race_attempt, item, attempt_timeout_sec, handles, key)
+                        mf = ex.submit(_run_one_race_attempt, item, attempt_timeout_sec, handles, key, stop_event)
                         pending.add(mf)
                 else:
                     try:
@@ -315,7 +345,9 @@ def find_transform_race_interleaved(fwhm_candidates, detect_fn, match_cap_candid
         # can't be force-killed (plain Python threads), so it's abandoned to finish on its
         # own in the background — harmless (read-only numpy work, no side effects) and far
         # cheaper than blocking the caller's return on it via shutdown(wait=True).
-        for proc in handles.values():
+        # Event first, then sweep — see _run_one_race_attempt for why both are needed.
+        stop_event.set()
+        for proc in list(handles.values()):
             if proc.poll() is None:
                 try:
                     proc.kill()
@@ -446,7 +478,8 @@ def refine_wcs(initial_wcs, all_world: SkyCoord, detected_xy: np.ndarray,
 
 def try_header_seeded_wcs(ra_hint, dec_hint, naxis1, naxis2, pixel_scale_arcsec,
                            rotation_hint_deg, parity_hint, all_world, detected_xy,
-                           min_matches=8, max_rms_px=5.0):
+                           min_matches=8, max_rms_px=5.0,
+                           max_rotation_change_deg=0.5, max_scale_change_frac=0.005):
     """Builds a candidate WCS directly from already-known values — position hint, known
     pixel scale, and a previous file's rotation/parity in the same batch session — instead
     of always starting refine_wcs's bootstrap from nothing (a full blind astroalign
@@ -492,6 +525,22 @@ def try_header_seeded_wcs(ra_hint, dec_hint, naxis1, naxis2, pixel_scale_arcsec,
     if keep_cat is None or len(keep_cat) < min_matches:
         return None
 
+    # Consistency gate (added 2026-12-18): a seed only a few arcsec from the truth must refine
+    # to essentially the same rotation and scale it started from. A refit that wanders off
+    # has locked onto a partial/false match set — seen on a real MObs frame: the seed
+    # (built from the header's 3%-wrong scale) refined to a WCS 1.6 deg off in rotation with
+    # 89/171 matched at 4.2px RMS, which the count/RMS gate alone still accepted; the full
+    # solve of the same frame gives 165/171 at 1.44px. Frame-to-frame rotation within a
+    # session varies by ~0.1 deg on real data, so these bounds leave a wide margin.
+    m = refined_wcs.pixel_scale_matrix
+    refined_scale_arcsec = float(np.sqrt(abs(np.linalg.det(m)))) * 3600.0
+    refined_rot_deg = float(np.degrees(np.arctan2(m[1, 0], m[0, 0])))
+    rot_diff = abs((refined_rot_deg - rotation_hint_deg + 180.0) % 360.0 - 180.0)
+    if rot_diff > max_rotation_change_deg:
+        return None
+    if abs(refined_scale_arcsec / pixel_scale_arcsec - 1.0) > max_scale_change_frac:
+        return None
+
     fit_x, fit_y = refined_wcs.world_to_pixel(all_world[keep_cat])
     residual_px = np.hypot(fit_x - detected_xy[keep_det, 0], fit_y - detected_xy[keep_det, 1])
     rms_px = float(np.sqrt(np.mean(residual_px ** 2)))
@@ -518,7 +567,8 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
           max_stars: int = 2000, fwhm: float = None, threshold_sigma: float = 6.0,
           assumed_seeing_arcsec: float = 1.5, fwhm_hint: float = None, match_cap_hint: int = None,
           rotation_hint_deg: float = None, parity_hint: str = None,
-          center_hint_ra_deg: float = None, center_hint_dec_deg: float = None):
+          center_hint_ra_deg: float = None, center_hint_dec_deg: float = None,
+          scale_hint_arcsec: float = None):
     with fits.open(filepath) as hdul:
         data = None
         header = None
@@ -608,8 +658,36 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
     attempt_timeout_sec = 60.0
     overall_budget_sec = 180.0
 
+    # Memoized per FWHM: the header-seeded shortcut below detects at fwhm_candidates[0] first,
+    # and when the seed is rejected the race used to detect at that same FWHM again from
+    # scratch — ~4s wasted on a 20 MP frame (measured 2026-12-18). Failures are cached too.
+    _detect_cache = {}
+
     def _detect_for_fwhm(candidate_fwhm):
-        detected = detect.detect_stars(data, fwhm=candidate_fwhm, threshold_sigma=threshold_sigma)
+        if candidate_fwhm not in _detect_cache:
+            try:
+                _detect_cache[candidate_fwhm] = ("ok", _detect_for_fwhm_uncached(candidate_fwhm))
+            except Exception as e:
+                _detect_cache[candidate_fwhm] = ("err", e)
+        kind, value = _detect_cache[candidate_fwhm]
+        if kind == "err":
+            raise value
+        return value
+
+    # Background statistics don't depend on FWHM — computed once (lazily, on first detection)
+    # instead of once per FWHM candidate. ~2s each on a 20 MP frame before sampling.
+    _stats_holder = []
+    _stats_lock = threading.Lock()
+
+    def _background_stats():
+        with _stats_lock:
+            if not _stats_holder:
+                _stats_holder.append(detect.background_stats(data))
+            return _stats_holder[0]
+
+    def _detect_for_fwhm_uncached(candidate_fwhm):
+        detected = detect.detect_stars(data, fwhm=candidate_fwhm, threshold_sigma=threshold_sigma,
+                                       stats=_background_stats())
         if len(detected) < 3:
             raise RuntimeError(f"Only {len(detected)} stars detected at fwhm={candidate_fwhm:.1f}")
         detected = detected[:max_stars]
@@ -630,15 +708,33 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
     # Detection for this seed reuses fwhm_candidates[0] (the same first guess the ladder
     # would try anyway) — if it fails outright (<3 stars), the seed attempt is simply
     # skipped and the ladder proceeds exactly as if no hint had been given.
-    if (rotation_hint_deg is not None and parity_hint is not None and pixel_scale is not None
-            and center_hint_ra_deg is not None and center_hint_dec_deg is not None):
+    #
+    # The seed is skipped outright when the previous solve's center lies outside this file's
+    # own search area (position margin + half-diagonal FOV) — i.e. the previous solve was a
+    # different target. That happens routinely once single GUI solves share one warm server
+    # process, and a seed from an unrelated field can never be right.
+    seed_in_range = False
+    if center_hint_ra_deg is not None and center_hint_dec_deg is not None:
+        r1, d1, r2, d2 = np.radians([ra_hint, dec_hint, center_hint_ra_deg, center_hint_dec_deg])
+        sep_deg = np.degrees(np.arccos(np.clip(
+            np.sin(d1) * np.sin(d2) + np.cos(d1) * np.cos(d2) * np.cos(r1 - r2), -1.0, 1.0)))
+        seed_in_range = sep_deg <= radius_deg + (fov_radius_deg or 0.0)
+    # The seed's scale is the previous solve's MEASURED scale when available, not the
+    # FOCALLEN/XPIXSZ estimate — measured 2026-12-18 the header estimate is off by 3% on MObs
+    # (5.009 vs 5.160 "/px) and 0.5% on the C11 (0.2572 vs 0.2586), i.e. 12-17px at the
+    # frame edges, beyond refine_wcs's 8px pairing tolerance. With the header scale the seed
+    # either failed on every C11 frame (paying the full ladder anyway) or, on MObs, refined
+    # to a degraded WCS from a partial match set.
+    seed_scale = scale_hint_arcsec if scale_hint_arcsec is not None else pixel_scale
+    if (rotation_hint_deg is not None and parity_hint is not None and seed_scale is not None
+            and seed_in_range):
         try:
             seed_detected, seed_detected_xy = _detect_for_fwhm(fwhm_candidates[0])
         except Exception:
             seed_detected = None
         if seed_detected is not None:
             seed = try_header_seeded_wcs(
-                center_hint_ra_deg, center_hint_dec_deg, data.shape[1], data.shape[0], pixel_scale,
+                center_hint_ra_deg, center_hint_dec_deg, data.shape[1], data.shape[0], seed_scale,
                 rotation_hint_deg, parity_hint, all_world, seed_detected_xy)
             if seed is not None:
                 seed_wcs, seed_keep_cat, seed_keep_det, seed_rms_px = seed
@@ -890,6 +986,7 @@ def run_server():
     last_parity = None
     last_center_ra_deg = None
     last_center_dec_deg = None
+    last_scale_arcsec = None
 
     for line in sys.stdin:
         line = line.strip()
@@ -900,7 +997,8 @@ def run_server():
             ra, dec = _resolve_ra_dec(req["file"], req.get("ra"), req.get("dec"))
             result = solve(req["file"], ra, dec, float(req["radius"]),
                             rotation_hint_deg=last_rotation_deg, parity_hint=last_parity,
-                            center_hint_ra_deg=last_center_ra_deg, center_hint_dec_deg=last_center_dec_deg)
+                            center_hint_ra_deg=last_center_ra_deg, center_hint_dec_deg=last_center_dec_deg,
+                            scale_hint_arcsec=last_scale_arcsec)
 
             write_wcs_to_file(req["file"], result["wcs"])
             text = format_solution_summary(result)
@@ -909,6 +1007,7 @@ def run_server():
             last_parity = result["summary"]["parity"]
             last_center_ra_deg = result["summary"]["center_ra_deg"]
             last_center_dec_deg = result["summary"]["center_dec_deg"]
+            last_scale_arcsec = result["summary"]["pixel_scale_arcsec"]
         except Exception as e:
             response = {"ok": False, "error": str(e)}
 
@@ -980,4 +1079,26 @@ if __name__ == "__main__":
     if len(sys.argv) >= 4 and sys.argv[1] == "--_match-worker":
         _run_match_worker(sys.argv[2], sys.argv[3])
     else:
-        main()
+        # One-shot and server modes both end with os._exit instead of a normal interpreter
+        # exit. A normal exit joins every ThreadPoolExecutor thread, including a detection
+        # pass for a losing FWHM that was already running when the race was won — measured
+        # 2026-12-18 at ~2s on a 20 MP frame, spent after the answer was already written.
+        # Detection threads are read-only numpy work and every match worker is already
+        # killed by then, so there is nothing left that needs to finish.
+        exit_code = 0
+        try:
+            main()
+        except SystemExit as e:
+            if isinstance(e.code, int):
+                exit_code = e.code
+            elif e.code is not None:
+                print(e.code, file=sys.stderr)
+                exit_code = 1
+        except BaseException:
+            import traceback
+            traceback.print_exc()
+            exit_code = 1
+        finally:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        os._exit(exit_code)

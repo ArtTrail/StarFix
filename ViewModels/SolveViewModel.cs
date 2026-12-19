@@ -34,6 +34,11 @@ public partial class SolveViewModel : ViewModelBase
             ConfigService.Save(_cfg);
         }
         IsCatalogInstalled = installed;
+
+        // Issue #17: start the warm solver process now, so the first Solve click doesn't pay
+        // process startup either.
+        if (installed)
+            WarmSolverService.Prewarm(_cfg.GaiaCatalogPath);
     }
 
     /// <summary>Set by MainWindowViewModel; called with the outcome of every completed solve.</summary>
@@ -114,7 +119,7 @@ public partial class SolveViewModel : ViewModelBase
             double? dec = NumericParseService.TryParse(DecText, out var decV) ? decV : null;
 
             var catalogDir = string.IsNullOrWhiteSpace(_cfg.GaiaCatalogPath) ? null : _cfg.GaiaCatalogPath;
-            var outcome = await PlateSolveService.SolveOneAsync(
+            var outcome = await WarmSolverService.SolveOneAsync(
                 FilePath, ra, dec, RadiusDeg, _cfg.OverwriteExisting, catalogDir, default);
 
             StatusIsError = !outcome.Success;

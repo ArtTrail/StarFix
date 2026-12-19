@@ -19,6 +19,17 @@ public class BatchSolverSession : IDisposable
     private Process? _process;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
+    /// <summary>True while the solver process is alive. A session killed by a mid-solve
+    /// Cancel, or one whose process crashed, reports false and must be replaced.</summary>
+    public bool IsRunning
+    {
+        get
+        {
+            try { return _process is { HasExited: false }; }
+            catch { return false; }
+        }
+    }
+
     /// <param name="raceMaxWorkers">Issue #13: caps this process's internal candidate-race width
     /// (STARFIX_RACE_MAX_WORKERS). When the batch runs several sessions in parallel, this keeps
     /// the TOTAL match-worker count (sessions × per-session race width) within the user's budget.

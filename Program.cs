@@ -77,6 +77,11 @@ class Program
             SelfTest.RunBatchCancel(args[1], args[2], delayMs).GetAwaiter().GetResult();
             return;
         }
+        if (args.Length > 2 && args[0] == "--selftest-warm")
+        {
+            SelfTest.RunWarmSolver(args[1], args[2..]).GetAwaiter().GetResult();
+            return;
+        }
         if (args.Length > 1 && args[0] == "--selftest-browsefolder-skip")
         {
             SelfTest.RunBrowseFolderSkip(args[1]).GetAwaiter().GetResult();

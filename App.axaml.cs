@@ -28,6 +28,9 @@ public partial class App : Application
             // Issue #8: clear the persisted results panel on normal exit so a fresh launch
             // starts empty instead of reloading the previous session's solves.
             desktop.ShutdownRequested += (_, _) => ResultsHistoryService.Clear();
+
+            // Issue #17: close the warm single-solve process.
+            desktop.Exit += (_, _) => WarmSolverService.Shutdown();
         }
 
         base.OnFrameworkInitializationCompleted();

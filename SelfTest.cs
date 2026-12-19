@@ -13,6 +13,29 @@ namespace StarFix;
 /// Usage: StarFix.exe --selftest &lt;fits_path&gt; &lt;ra&gt; &lt;dec&gt; &lt;radius_deg&gt; &lt;catalog_dir&gt; [--overwrite]</summary>
 public static class SelfTest
 {
+    /// <summary>Issue #17: drives WarmSolverService exactly as the Solve button does — prewarm,
+    /// then one SolveOneAsync per file (overwrite mode, header RA/Dec, 0.5 deg) — timing each,
+    /// then shuts down and reports any solve.exe left running.
+    /// Usage: StarFix.exe --selftest-warm &lt;catalog_dir&gt; &lt;fits&gt; [&lt;fits&gt; ...]</summary>
+    public static async Task RunWarmSolver(string catalogDir, string[] files)
+    {
+        WarmSolverService.Prewarm(catalogDir);
+        await Task.Delay(2000); // give the prewarm time to start, as an idle GUI would
+        foreach (var f in files)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var o = await WarmSolverService.SolveOneAsync(f, null, null, 0.5, overwriteExisting: true, catalogDir, default);
+            sw.Stop();
+            Console.WriteLine(o.Success
+                ? $"{System.IO.Path.GetFileName(o.SolvedPath)}  {sw.Elapsed.TotalSeconds:F2}s  " +
+                  $"{o.Result!.NumMatched}/{o.Result.NumDetected} matched  RMS {o.Result.RmsPixels:F2}px  rot {o.Result.Summary.RotationDeg:F3}"
+                : $"{System.IO.Path.GetFileName(f)}  {sw.Elapsed.TotalSeconds:F2}s  FAILED: {o.ErrorMessage}");
+        }
+        WarmSolverService.Shutdown();
+        await Task.Delay(500);
+        Console.WriteLine($"solve.exe still running after shutdown: {System.Diagnostics.Process.GetProcessesByName("solve").Length}");
+    }
+
     public static async Task Run(string[] args)
     {
         var path = args[1];
