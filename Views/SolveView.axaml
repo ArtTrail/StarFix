@@ -32,17 +32,17 @@
 
             <StackPanel Spacing="4">
                 <TextBlock Text="RA hint (deg)" Classes="hint"/>
-                <TextBox Text="{Binding RaText}"/>
+                <TextBox Text="{Binding RaText}" AutomationProperties.Name="RA hint (deg)"/>
             </StackPanel>
 
             <StackPanel Spacing="4">
                 <TextBlock Text="Dec hint (deg)" Classes="hint"/>
-                <TextBox Text="{Binding DecText}"/>
+                <TextBox Text="{Binding DecText}" AutomationProperties.Name="Dec hint (deg)"/>
             </StackPanel>
 
             <StackPanel Spacing="4">
                 <TextBlock Text="Search radius (deg)" Classes="hint"/>
-                <NumericUpDown Value="{Binding RadiusDeg}" Minimum="0.05" Maximum="10" Increment="0.1" FormatString="F2"/>
+                <NumericUpDown Value="{Binding RadiusDeg}" AutomationProperties.Name="Search radius (deg)" Minimum="0.05" Maximum="10" Increment="0.1" FormatString="F2"/>
             </StackPanel>
 
             <Button Classes="primary" Content="Solve" Command="{Binding SolveCommand}"

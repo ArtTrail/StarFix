@@ -25,9 +25,11 @@ public static class SessionLogService
         {
             Directory.CreateDirectory(LogDir);
 
+            // Keep exactly 5 session logs, the one about to be created included (issue #14):
+            // the 4 newest earlier logs stay, everything older goes. (Was Skip(5), which left 6.)
             var old = Directory.GetFiles(LogDir, "StarFix_diagnostics_*.log")
                                .OrderByDescending(f => f)
-                               .Skip(5)
+                               .Skip(4)
                                .ToArray();
             foreach (var f in old)
                 try { File.Delete(f); } catch { }

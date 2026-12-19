@@ -30,7 +30,7 @@
                         <Button DockPanel.Dock="Right" Content="Find Next"
                                 Click="FindNext_Click"
                                 Padding="12,4" Margin="6,0,0,0"/>
-                        <TextBox x:Name="SearchBox"
+                        <TextBox x:Name="SearchBox" AutomationProperties.Name="Search"
                                  Watermark="Search guide…"
                                  KeyDown="SearchBox_KeyDown"/>
                     </DockPanel>
@@ -120,6 +120,10 @@
                 <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="&quot;Solver process closed its output unexpectedly&quot; / &quot;match worker crashed&quot; / &quot;Matched target points did not map cleanly&quot; / &quot;Could not parse solver output&quot;"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="These indicate the solver itself crashed or hit an unexpected internal error — they're not data-quality messages. If you see one of these, it's worth reporting along with the file that triggered it."/>
+
+                <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="The diagnostics log"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="Tools → Diagnostics shows the log for the current session, and lets you save it or open an earlier one. Besides the solver's own messages, the log records what you did, on lines marked [UI]: every button, checkbox and menu choice, each field you changed (with its old and new value; long multi-line text such as a feedback description is recorded only as a character count), each file or folder you picked, and each window opened or closed, with the window it happened in. That lets a problem report show exactly the steps that led up to it. The log stays on your computer and is only sent if you attach it to a report yourself. StarFix keeps the 5 most recent session logs and deletes older ones."/>
 
                 <TextBlock x:Name="Section8" Classes="h2" Text="8. Under the hood: packages, pipeline, and algorithms" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"

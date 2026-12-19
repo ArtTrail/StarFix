@@ -163,7 +163,7 @@ public partial class MainWindow : Window
     {
         var logsDir = System.IO.Path.Combine(ConfigService.AppDataDir, "logs");
 
-        var results = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var results = await StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
             Title = "Open Previous Session Log",
             AllowMultiple = false,
@@ -179,7 +179,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> SaveDiagnosticsLogAsync()
     {
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var file = await StorageProvider.SaveFilePickerLoggedAsync(new FilePickerSaveOptions
         {
             Title = "Save Session Log",
             SuggestedFileName = $"StarFix_diagnostics_log_{DateTime.Now:yyyyMMdd_HHmmss}.txt",

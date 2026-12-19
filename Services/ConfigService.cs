@@ -20,6 +20,12 @@ public static class ConfigService
     /// useful ever got written or found on the next run.</summary>
     private static string ResolveAppDataDir()
     {
+        // Test hook: headless UI tests point StarFix at a temporary folder so they never read
+        // or write the real %AppData%\StarFix (config, results history, session logs).
+        var overrideDir = Environment.GetEnvironmentVariable("STARFIX_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(overrideDir))
+            return overrideDir;
+
         var path = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         if (!string.IsNullOrEmpty(path))
             return Path.Combine(path, "StarFix");

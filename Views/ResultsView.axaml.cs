@@ -1,3 +1,4 @@
+using StarFix.Services;
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
@@ -39,7 +40,7 @@ public partial class ResultsView : UserControl
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is null) return null;
 
-        var file = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var file = await topLevel.StorageProvider.SaveFilePickerLoggedAsync(new FilePickerSaveOptions
         {
             Title = "Save Results",
             SuggestedFileName = $"StarFix_results_{DateTime.Now:yyyyMMdd_HHmmss}.txt",

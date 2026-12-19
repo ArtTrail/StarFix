@@ -1,3 +1,4 @@
+using StarFix.Services;
 using System.Collections.Specialized;
 using System.Linq;
 using System.Threading.Tasks;
@@ -52,7 +53,7 @@ public partial class BatchSolveWindow : Window
 
     private async Task<string?> BrowseFolderAsync()
     {
-        var results = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        var results = await StorageProvider.OpenFolderPickerLoggedAsync(new FolderPickerOpenOptions
         {
             Title = "Select a folder of FITS files",
             AllowMultiple = false,

@@ -28,7 +28,7 @@
             <TextBlock Classes="hint" TextWrapping="Wrap"
                        Text="Add folder pulls in every .fits/.fit/.fts file from a folder. You can also drag files or folders onto this window. The list below is still editable by hand."/>
 
-            <TextBox Text="{Binding FilePathsText}" AcceptsReturn="True" Height="140"
+            <TextBox Text="{Binding FilePathsText}" AutomationProperties.Name="Files to solve" AcceptsReturn="True" Height="140"
                      Watermark="One FITS file path per line"/>
 
             <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">

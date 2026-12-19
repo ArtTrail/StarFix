@@ -19,6 +19,9 @@ public partial class App : Application
         {
             SessionLogService.Initialize($"v{AppVersion.Version}");
 
+            // Issue #14: record the user's own actions ([UI] lines) in the session log.
+            UiActivityLogger.Start();
+
             var mainWindow = new MainWindow
             {
                 DataContext = new MainWindowViewModel(),

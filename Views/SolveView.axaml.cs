@@ -1,3 +1,4 @@
+using StarFix.Services;
 using System.Collections.Generic;
 using System.Linq;
 using Avalonia.Controls;
@@ -47,7 +48,7 @@ public partial class SolveView : UserControl
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is null) return;
 
-        var results = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var results = await topLevel.StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
             Title = "Choose a FITS file",
             AllowMultiple = false,
