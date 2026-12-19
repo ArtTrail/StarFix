@@ -550,16 +550,55 @@ def try_header_seeded_wcs(ra_hint, dec_hint, naxis1, naxis2, pixel_scale_arcsec,
     return refined_wcs, keep_cat, keep_det, rms_px
 
 
+# Issue #19: tile-compressed FITS (.fz) types StarFix reads — the same set every ArtTrail app
+# reads. HCOMPRESS_1 and PLIO_1 are deliberately not supported (decided 2026-12-19): astropy
+# could decode HCOMPRESS, but every app supports the same set; PLIO only holds integers
+# 0..2^24 (a mask format), so a raw camera frame can't be stored in it anyway.
+SUPPORTED_COMPRESSION = ("RICE_1", "GZIP_1", "GZIP_2")
+_UNSUPPORTED_COMPRESSION_NAMES = {"HCOMPRESS_1": "HCOMPRESS", "PLIO_1": "PLIO"}
+COMPRESSION_LABELS = {
+    "RICE_1": "RICE_1 (NASA-preferred: HEASARC's recommended standard (fpack default))",
+    "GZIP_1": "GZIP_1",
+    "GZIP_2": "GZIP_2",
+}
+
+
+class UnsupportedCompressionError(ValueError):
+    pass
+
+
+def compression_type(hdu):
+    """The tile-compression type of an image HDU (e.g. "RICE_1"), or None if uncompressed."""
+    if isinstance(hdu, fits.CompImageHDU):
+        return str(hdu.compression_type).strip().upper()
+    return None
+
+
 def _find_image_hdu_index(hdul) -> int:
-    """Index of the first HDU with 2D image data — handles both a plain single-HDU FITS
-    file (index 0) and a .fz tile-compressed file transparently: a .fz file's primary HDU
-    is just an empty NAXIS=0 shell, with the real image living in a CompImageHDU at index
-    1, which astropy decompresses on access to .data exactly like an ordinary image HDU.
+    """Index of the first 2D image HDU — handles both a plain single-HDU FITS file (index 0)
+    and a .fz tile-compressed file transparently: a .fz file's primary HDU is just an empty
+    NAXIS=0 shell, with the real image living in a CompImageHDU at index 1, which astropy
+    decompresses on access to .data exactly like an ordinary image HDU.
     Returns -1 if no 2D image HDU is found.
+
+    Decided from the headers alone, never by touching .data (issue #19): reading .data of a
+    CompImageHDU opened in update mode makes astropy re-compress the pixels when the file is
+    flushed, which re-quantizes a quantized float frame (measured: pixel changes up to
+    0.6 ADU) every time a WCS is written. A header-only update leaves the compressed tiles
+    byte-for-byte identical.
+
+    Raises UnsupportedCompressionError for HCOMPRESS / PLIO (or any other unknown type).
     """
     for i, hdu in enumerate(hdul):
-        if hdu.data is not None and hdu.data.ndim == 2:
-            return i
+        if not hdu.is_image or hdu.header.get("NAXIS") != 2:
+            continue
+        ctype = compression_type(hdu)
+        if ctype is not None and ctype not in SUPPORTED_COMPRESSION:
+            name = _UNSUPPORTED_COMPRESSION_NAMES.get(ctype, ctype)
+            raise UnsupportedCompressionError(
+                f"{name} compression is not supported. StarFix reads compressed FITS (.fz) "
+                f"files that use RICE_1, GZIP_1 or GZIP_2.")
+        return i
     return -1
 
 
@@ -572,10 +611,12 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
     with fits.open(filepath) as hdul:
         data = None
         header = None
+        compression = None
         idx = _find_image_hdu_index(hdul)
-        if idx >= 0:
+        if idx >= 0 and hdul[idx].data is not None:
             data = hdul[idx].data.astype(float)
             header = hdul[idx].header
+            compression = compression_type(hdul[idx])
         if data is None:
             raise ValueError(f"No 2D image data found in {filepath}")
 
@@ -741,6 +782,7 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
                 matched_ids = cat_ids[seed_keep_cat]
                 summary = compute_solution_summary(
                     seed_wcs, header, data.shape[1], data.shape[0], seed_rms_px)
+                summary["compression"] = compression
                 return {
                     "wcs": seed_wcs,
                     "num_detected": len(seed_detected),
@@ -793,6 +835,7 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
     rms_px = float(np.sqrt(np.mean(residual_px**2)))
 
     summary = compute_solution_summary(wcs, header, data.shape[1], data.shape[0], rms_px)
+    summary["compression"] = compression
 
     return {
         "wcs": wcs,
@@ -882,6 +925,8 @@ def format_solution_summary(result: dict) -> str:
         lines.append(f"Focal length (header): {s['focal_length_header_mm']:.1f} mm")
     if s["focal_length_derived_mm"] is not None:
         lines.append(f"Focal length (derived from solve): {s['focal_length_derived_mm']:.1f} mm")
+    if s.get("compression"):
+        lines.append(f"Compressed FITS:     {COMPRESSION_LABELS.get(s['compression'], s['compression'])}")
     lines.extend([
         f"Detected / Catalog / Matched: {result['num_detected']} / {result['num_catalog']} / {result['num_matched']}",
         f"RMS residual:        {result['rms_pixels']:.3f} px  ({s['rms_arcsec']:.3f}\")",
@@ -1120,8 +1165,12 @@ def main():
         print(str(e), file=sys.stderr)
         sys.exit(1)
 
-    result = solve(args.file, ra_hint, dec_hint, args.radius,
-                    fwhm=args.fwhm, threshold_sigma=args.threshold)
+    try:
+        result = solve(args.file, ra_hint, dec_hint, args.radius,
+                        fwhm=args.fwhm, threshold_sigma=args.threshold)
+    except UnsupportedCompressionError as e:
+        print(str(e), file=sys.stderr)   # a plain message, not a traceback (issue #19)
+        sys.exit(1)
 
     text = format_solution_summary(result)
 

@@ -41,8 +41,7 @@ public static class PlateSolveService
         if (!overwriteExisting) return targetPath;
 
         var dir  = Path.GetDirectoryName(targetPath) ?? ".";
-        var name = Path.GetFileNameWithoutExtension(targetPath);
-        var ext  = Path.GetExtension(targetPath);
+        var (name, ext) = OutputPathService.SplitFitsName(targetPath);
 
         if (name.EndsWith("_WCS", StringComparison.OrdinalIgnoreCase))
             return targetPath;

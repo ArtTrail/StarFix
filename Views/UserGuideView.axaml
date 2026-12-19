@@ -52,14 +52,15 @@
                     <Button Classes="link" Content="7. Common error messages" Click="GoToSection7"/>
                     <Button Classes="link" Content="8. Under the hood: packages, pipeline, and algorithms" Click="GoToSection8"/>
                     <Button Classes="link" Content="9. Headless / command-line mode" Click="GoToSection9"/>
-                    <Button Classes="link" Content="10. References" Click="GoToSection10"/>
+                    <Button Classes="link" Content="10. Compressed FITS (.fz)" Click="GoToSection10"/>
+                    <Button Classes="link" Content="11. References" Click="GoToSection11"/>
                 </StackPanel>
 
                 <TextBlock x:Name="Section1" Classes="h2" Text="1. Solving a single image" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="Click Browse and choose a FITS file. If the file's header already has RA/DEC keywords, they're filled in automatically as the search hint — edit them if you know a better position. Set the search radius to comfortably cover your position uncertainty plus the image's own field of view, then click Solve."/>
                 <TextBlock TextWrapping="Wrap"
-                           Text=".fits, .fit, .fts, and .fz (Rice/GZIP tile-compressed) files are all supported — a compressed file's WCS is written into its actual image extension, not the empty shell in front of it, so tools reading it back find it in the same place they would for an uncompressed file."/>
+                           Text=".fits, .fit, .fts, and .fz (tile-compressed: RICE_1, GZIP_1 or GZIP_2 — see section 10) files are all supported — a compressed file's WCS is written into its actual image extension, not the empty shell in front of it, so tools reading it back find it in the same place they would for an uncompressed file."/>
 
                 <TextBlock x:Name="Section2" Classes="h2" Text="2. Overwrite vs. new file" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
@@ -179,7 +180,23 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="This mode is only worth using for software you don't control the source of. For your own tools, call --solve directly instead (see above) — it's StarFix's native interface, with no hours/degrees or SPD/declination conversions to get backwards."/>
 
-                <TextBlock x:Name="Section10" Classes="h2" Text="10. References" Margin="0,16,0,0"/>
+                <TextBlock x:Name="Section10" Classes="h2" Text="10. Compressed FITS (.fz)" Margin="0,16,0,0"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="A .fz (or .fits.fz) file is a FITS image stored with the FITS tiled image compression convention [12]: the image is cut into tiles and each tile is compressed separately. N.I.N.A. can save frames this way, and FITS Calibrator can write calibrated frames this way. StarFix solves them exactly like ordinary FITS files, in single, batch and headless mode, and the Results card shows which compression the file uses."/>
+                <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="Compression types StarFix reads"/>
+                <TextBlock TextWrapping="Wrap" Text="• RICE_1 — NASA-preferred: HEASARC's recommended standard (fpack default) [13]. Fast, and the usual choice in professional archives [10]."/>
+                <TextBlock TextWrapping="Wrap" Text="• GZIP_1 — general-purpose gzip compression of each tile."/>
+                <TextBlock TextWrapping="Wrap" Text="• GZIP_2 — gzip after shuffling the bytes of each pixel. Usually the smallest lossless file for raw frames from 12-bit cameras such as the ASI183."/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="Both integer frames (raw camera frames, stored exactly) and floating-point frames (calibrated frames) are read. Floating-point frames are normally stored quantized — rounded to a level set well below the image's noise, with or without subtractive dithering — which is what makes them compress well without losing real information [11]. StarFix reads all three quantization modes (no dithering, SUBTRACTIVE_DITHER_1 and SUBTRACTIVE_DITHER_2)."/>
+                <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="Not supported: HCOMPRESS and PLIO"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="N.I.N.A. also offers HCOMPRESS and PLIO. StarFix (like every ArtTrail app) deliberately does not read them, and says so clearly (&quot;HCOMPRESS compression is not supported&quot;) instead of failing in some other way. HCOMPRESS was designed for the Digitized Sky Survey and is rarely used today; PLIO is a mask format that only holds whole numbers from 0 to 16,777,216, so a raw camera frame can't be stored in it. Choose RICE_1 or GZIP_2 in N.I.N.A. instead."/>
+                <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="Writing the solution into a compressed file"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="When StarFix writes its plate solution into a .fz file (in place, or into the new _WCS copy), only the header changes: the compressed image tiles are left exactly as they were, byte for byte. In particular a quantized floating-point frame is never re-quantized, so solving a file never makes it lossier."/>
+
+                <TextBlock x:Name="Section11" Classes="h2" Text="11. References" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap" Text="[1] Astropy Collaboration, Price-Whelan, A. M., et al. 2022, &quot;The Astropy Project: Sustaining and Growing a Community-oriented Open-source Project and the Latest Major Release (v5.0),&quot; The Astrophysical Journal, 935, 167."/>
                 <TextBlock TextWrapping="Wrap" Text="[2] Bradley, L., Sipőcz, B., Robitaille, T., et al., &quot;astropy/photutils&quot; (Zenodo). See photutils.readthedocs.io for the current citation record."/>
                 <TextBlock TextWrapping="Wrap" Text="[3] Beroiz, M., Cabral, J. B., &amp; Sanchez, B. 2020, &quot;Astroalign: A Python module for astronomical image registration,&quot; Astronomy and Computing, 32, 100384."/>
@@ -189,6 +206,10 @@
                 <TextBlock TextWrapping="Wrap" Text="[7] Stetson, P. B. 1987, &quot;DAOPHOT: A Computer Program for Crowded-Field Stellar Photometry,&quot; Publications of the Astronomical Society of the Pacific, 99, 191."/>
                 <TextBlock TextWrapping="Wrap" Text="[8] Virtanen, P., Gommers, R., Oliphant, T. E., et al. 2020, &quot;SciPy 1.0: Fundamental Algorithms for Scientific Computing in Python,&quot; Nature Methods, 17, 261."/>
                 <TextBlock TextWrapping="Wrap" Text="[9] Harris, C. R., Millman, K. J., van der Walt, S. J., et al. 2020, &quot;Array programming with NumPy,&quot; Nature, 585, 357."/>
+                <TextBlock TextWrapping="Wrap" Text="[10] Pence, W. D., Seaman, R., &amp; White, R. L. 2009, &quot;Lossless Astronomical Image Compression and the Effects of Noise,&quot; Publications of the Astronomical Society of the Pacific, 121, 414. arXiv:0903.2140"/>
+                <TextBlock TextWrapping="Wrap" Text="[11] Pence, W. D., White, R. L., &amp; Seaman, R. 2010, &quot;Optimal Compression of Floating-Point Astronomical Images Without Significant Loss of Information,&quot; Publications of the Astronomical Society of the Pacific, 122, 1065. arXiv:1007.1179"/>
+                <TextBlock TextWrapping="Wrap" Text="[12] FITS Tiled Image Compression Convention, NASA FITS Support Office: https://fits.gsfc.nasa.gov/registry/tilecompression.html"/>
+                <TextBlock TextWrapping="Wrap" Text="[13] NASA HEASARC, fpack/funpack documentation: https://heasarc.gsfc.nasa.gov/docs/software/fitsio/fpack/fpack.html"/>
 
                 <Border Height="60"/>
 
