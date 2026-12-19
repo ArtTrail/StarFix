@@ -907,9 +907,75 @@ def write_wcs_to_file(filepath: str, wcs):
         idx = _find_image_hdu_index(hdul)
         if idx < 0:
             raise ValueError(f"No 2D image data found in {filepath}")
-        hdul[idx].header.update(wcs.to_header())
-        hdul[idx].header["PLTSOLVD"] = True
+        header = hdul[idx].header
+        replaced = remove_wcs_keywords(header)
+        for key, value, comment in wcs_cd_cards(wcs):
+            header[key] = (value, comment)
+        header["PLTSOLVD"] = (True, "StarFix plate solution")
+        stamp = Time.now().utc.isot[:19]
+        header.add_history(f"StarFix solve {stamp}Z" + (": replaced previous WCS" if replaced else ""))
         hdul.flush()
+
+
+# Issue #15: every keyword that describes the image's celestial WCS (or distortion on top of
+# it). All of them are removed before a new solution is written, so the header carries exactly
+# one description. EQUINOX/EPOCH are deliberately kept: capture software writes them for its
+# own RA/DEC pointing keywords, and with RADESYS = 'ICRS' they don't affect the WCS.
+_WCS_KEY_RE = re.compile(
+    r"^(CD[12]_[12]|PC[12]_[12]|CDELT[12]|CROTA[12]|CRPIX[12]|CRVAL[12]|CTYPE[12]|CUNIT[12]"
+    r"|CRDER[12]|CSYER[12]|LONPOLE|LATPOLE|WCSAXES|RADESYS|RADECSYS|MJDREF"
+    r"|A_ORDER|B_ORDER|AP_ORDER|BP_ORDER|A_DMAX|B_DMAX"
+    r"|A_\d+_\d+|B_\d+_\d+|AP_\d+_\d+|BP_\d+_\d+|PV[12]_\d+)$")
+
+
+def remove_wcs_keywords(header) -> bool:
+    """Removes every WCS/SIP keyword (see _WCS_KEY_RE). Returns True if any were present."""
+    keys = [k for k in header.keys() if _WCS_KEY_RE.match(k)]
+    for k in dict.fromkeys(keys):
+        while k in header:
+            del header[k]
+    return bool(keys)
+
+
+def wcs_cd_cards(wcs):
+    """The solution as (key, value, comment) cards in CD-matrix form, the convention ASTAP,
+    N.I.N.A., FITS Calibrator, TransitLab and VariLab read — plus ASTAP-style informational
+    CDELT1/2 and CROTA1/2. With CDi_j present, FITS readers (wcslib/astropy included) take the
+    matrix from CD and ignore CDELT/CROTA, so the informational values can't conflict."""
+    cd = wcs.pixel_scale_matrix  # CD if the WCS has one, else PC x CDELT — same matrix either way
+    crpix = wcs.wcs.crpix
+    crval = wcs.wcs.crval
+    # ASTAP's own convention, derived 2026-12-18 from ASTAP 'astap_cli -update' output on the
+    # same frame in both parities (as-is, and mirrored left-right) and cross-checked against
+    # ASTAP-written C11 frames: s = +1 if det(CD) > 0 else -1;
+    # CDELT1 = s*|row 1|, CDELT2 = |row 2|, CROTA1 = atan2(-CD1_2, s*CD1_1),
+    # CROTA2 = atan2(s*CD2_1, CD2_2). Matches ASTAP's values to the digits it writes.
+    a, b, c, d = cd[0, 0], cd[0, 1], cd[1, 0], cd[1, 1]
+    s = 1.0 if (a * d - b * c) > 0 else -1.0
+    cdelt1 = float(s * np.hypot(a, b))
+    cdelt2 = float(np.hypot(c, d))
+    crota1 = float(np.degrees(np.arctan2(-b, s * a)))
+    crota2 = float(np.degrees(np.arctan2(s * c, d)))
+    return [
+        ("WCSAXES", 2, "Number of WCS axes"),
+        ("CTYPE1", "RA---TAN", "TAN (gnomonic) projection"),
+        ("CTYPE2", "DEC--TAN", "TAN (gnomonic) projection"),
+        ("CUNIT1", "deg", "Unit of CRVAL1 and CD1_*"),
+        ("CUNIT2", "deg", "Unit of CRVAL2 and CD2_*"),
+        ("RADESYS", "ICRS", "Gaia DR3 reference frame"),
+        ("CRPIX1", float(crpix[0]), "Reference pixel X"),
+        ("CRPIX2", float(crpix[1]), "Reference pixel Y"),
+        ("CRVAL1", float(crval[0]), "RA at reference pixel (deg)"),
+        ("CRVAL2", float(crval[1]), "Dec at reference pixel (deg)"),
+        ("CD1_1", float(cd[0, 0]), "Transformation matrix"),
+        ("CD1_2", float(cd[0, 1]), "Transformation matrix"),
+        ("CD2_1", float(cd[1, 0]), "Transformation matrix"),
+        ("CD2_2", float(cd[1, 1]), "Transformation matrix"),
+        ("CDELT1", cdelt1, "Pixel scale X (deg/px), informational"),
+        ("CDELT2", cdelt2, "Pixel scale Y (deg/px), informational"),
+        ("CROTA1", crota1, "Image rotation (deg), informational"),
+        ("CROTA2", crota2, "Image rotation (deg), informational"),
+    ]
 
 
 def _resolve_ra_dec(filepath: str, ra: float, dec: float):
