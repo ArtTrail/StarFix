@@ -66,6 +66,21 @@
             <Setter Property="Foreground" Value="{StaticResource BrushErr}"/>
         </Style>
 
+        <!-- ── Scroll chaining off for inner scrollable controls (issue #18) ─
+             The mouse wheel over a scrollable text box, list or nested scroll area
+             scrolls only that control and stops at its end, instead of passing the
+             leftover movement on to an enclosing page. Page-level ScrollViewers
+             (User Guide, Revision History) are not affected. -->
+        <Style Selector="TextBox">
+            <Setter Property="ScrollViewer.IsScrollChainingEnabled" Value="False"/>
+        </Style>
+        <Style Selector="ListBox">
+            <Setter Property="ScrollViewer.IsScrollChainingEnabled" Value="False"/>
+        </Style>
+        <Style Selector="ScrollViewer.inner">
+            <Setter Property="IsScrollChainingEnabled" Value="False"/>
+        </Style>
+
         <!-- ── Input controls ─────────────────────────────────────────────── -->
         <Style Selector="TextBox">
             <Setter Property="FontFamily" Value="Arial"/>

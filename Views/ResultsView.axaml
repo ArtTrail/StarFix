@@ -15,7 +15,7 @@
                 <Button Grid.Column="2" Classes="toolbar" Content="Clear" Command="{Binding ClearCommand}"/>
             </Grid>
 
-            <ScrollViewer x:Name="ResultsScrollViewer">
+            <ScrollViewer x:Name="ResultsScrollViewer" Classes="inner">
                 <ItemsControl ItemsSource="{Binding Entries}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:SolveResultEntry">
