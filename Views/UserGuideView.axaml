@@ -60,6 +60,8 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="Click Browse and choose a FITS file. If the file's header already has RA/DEC keywords, they're filled in automatically as the search hint — edit them if you know a better position. Set the search radius to comfortably cover your position uncertainty plus the image's own field of view, then click Solve."/>
                 <TextBlock TextWrapping="Wrap"
+                           Text="While the solve runs, the line under the Solve button counts up the elapsed time (&quot;Solving… 2.3 s&quot;); when it finishes it shows how long it took. The same time appears at the top of the file's Results card, next to the time it finished."/>
+                <TextBlock TextWrapping="Wrap"
                            Text=".fits, .fit, .fts, and .fz (tile-compressed: RICE_1, GZIP_1 or GZIP_2 — see section 10) files are all supported — a compressed file's WCS is written into its actual image extension, not the empty shell in front of it, so tools reading it back find it in the same place they would for an uncompressed file."/>
 
                 <TextBlock x:Name="Section2" Classes="h2" Text="2. Overwrite vs. new file" Margin="0,16,0,0"/>
@@ -68,7 +70,7 @@
 
                 <TextBlock x:Name="Section3" Classes="h2" Text="3. Batch solving" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
-                           Text="The Batch Solve button next to the Solve header lets you queue multiple files (browse a folder, or type/paste paths in directly) and solve them one at a time, with a live progress log. Each result appears in the same Results panel as single-file solves."/>
+                           Text="The Batch Solve button next to the Solve header lets you queue multiple files (browse a folder, or type/paste paths in directly) and solve them one at a time, with a live progress log. Each result appears in the same Results panel as single-file solves. The status line next to Start counts up the elapsed time of the whole batch, each progress log line ends with that file's solve time, and the last line gives the total."/>
                 <TextBlock TextWrapping="Wrap"
                            Text="Within a same-target batch, each file after the first tries a shortcut first — reusing the previous file's solved position, rotation, and parity — before falling back to a full search if that doesn't check out. This is automatic and safe (a bad guess just falls back, it's never returned as a wrong answer), and it's why later files in a batch often solve much faster than the first."/>
                 <TextBlock TextWrapping="Wrap"

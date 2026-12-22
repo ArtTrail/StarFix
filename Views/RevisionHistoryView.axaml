@@ -20,6 +20,7 @@
             <TextBlock TextWrapping="Wrap" Text="• Fixed: a solved copy or renamed file of a .fits.fz file was named &quot;name.fits_solved_1.fz&quot; or &quot;name.fits_WCS.fz&quot;, which a search for *.fits.fz misses. It is now &quot;name_solved_1.fits.fz&quot; / &quot;name_WCS.fits.fz&quot; (issue #19)."/>
             <TextBlock TextWrapping="Wrap" Text="• Changed: compressed .fz files are read in RICE_1, GZIP_1 and GZIP_2, for both integer and floating-point frames; HCOMPRESS and PLIO files now get a clear &quot;not supported&quot; message. The Results card shows a compressed file's type, with RICE_1 labelled NASA-preferred. New User Guide section 10 explains the types, with references (issue #19)."/>
             <TextBlock TextWrapping="Wrap" Text="• Changed: the mouse wheel over a scrollable box (the batch file list, a log, the Results panel, the feedback description) now scrolls only that box and stops at its end, instead of carrying on into the surrounding page (issue #18)."/>
+            <TextBlock TextWrapping="Wrap" Text="• New: solve timers. While a single solve or a batch runs, its status line counts up the elapsed time, and the finished line says how long it took. Each Batch Solve log line and each Results card shows that file's solve time, and Save adds it to the text file and as a SolveSeconds column in the CSV."/>
 
             <TextBlock Classes="h2" Text="v1.1.1  —  2026-09-04" Margin="0,18,0,0"/>
             <TextBlock TextWrapping="Wrap" Text="• New: macOS (Apple Silicon) build — StarFix is now available for Mac."/>

@@ -19,7 +19,15 @@ public class SolveResultEntry
     public SolveResultJson? Result { get; init; }
     public DateTime CompletedAt { get; init; } = DateTime.Now;
 
+    /// <summary>How long the solve took, in seconds (null for entries saved before this existed).</summary>
+    public double? ElapsedSeconds { get; init; }
+
     public string TimestampText => CompletedAt.ToString("HH:mm:ss");
+
+    /// <summary>Card header text: solve time and completion time, e.g. "4.2 s  ·  21:15:02".</summary>
+    public string TimingText => ElapsedSeconds.HasValue
+        ? $"{DurationFormat.Format(ElapsedSeconds.Value)}  ·  {TimestampText}"
+        : TimestampText;
 }
 
 public partial class ResultsViewModel : ViewModelBase
@@ -45,6 +53,7 @@ public partial class ResultsViewModel : ViewModelBase
             ErrorMessage = outcome.ErrorMessage,
             Result = outcome.Result,
             CompletedAt = outcome.CompletedAt,
+            ElapsedSeconds = outcome.Elapsed?.TotalSeconds,
         });
 
         ResultsHistoryService.Save(Entries);
@@ -86,7 +95,7 @@ public partial class ResultsViewModel : ViewModelBase
         using var writer = new StreamWriter(path);
         foreach (var entry in Entries)
         {
-            writer.WriteLine($"{entry.FileName}  ({entry.TimestampText})");
+            writer.WriteLine($"{entry.FileName}  ({entry.TimingText})");
             writer.WriteLine(entry.Success ? entry.Result?.Text ?? "" : $"FAILED — {entry.ErrorMessage}");
             writer.WriteLine();
         }
@@ -101,7 +110,7 @@ public partial class ResultsViewModel : ViewModelBase
         using var writer = new StreamWriter(path);
         writer.WriteLine(string.Join(',', new[]
         {
-            "FileName", "Timestamp", "Success", "ErrorMessage",
+            "FileName", "Timestamp", "SolveSeconds", "Success", "ErrorMessage",
             "CenterRaDeg", "CenterDecDeg", "PixelScaleArcsec", "RotationDeg", "Parity",
             "FovWidthArcmin", "FovHeightArcmin",
             "NumDetected", "NumCatalog", "NumMatched", "RmsPixels", "RmsArcsec",
@@ -115,6 +124,7 @@ public partial class ResultsViewModel : ViewModelBase
             {
                 entry.FileName,
                 entry.CompletedAt.ToString("yyyy-MM-dd HH:mm:ss", ic),
+                entry.ElapsedSeconds?.ToString("F2", ic) ?? "",
                 entry.Success.ToString(),
                 entry.ErrorMessage ?? "",
                 s?.CenterRaDeg.ToString(ic) ?? "",

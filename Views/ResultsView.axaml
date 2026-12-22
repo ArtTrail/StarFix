@@ -23,7 +23,7 @@
                                 <StackPanel Spacing="2">
                                     <Grid ColumnDefinitions="*,Auto">
                                         <TextBlock Grid.Column="0" Text="{Binding FileName}" FontWeight="Bold"/>
-                                        <TextBlock Grid.Column="1" Text="{Binding TimestampText}" Classes="hint"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding TimingText}" Classes="hint"/>
                                     </Grid>
 
                                     <TextBlock Text="{Binding ErrorMessage}"

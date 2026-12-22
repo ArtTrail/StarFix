@@ -63,6 +63,7 @@ public static class BatchSolveService
         progress.Report($"Solving {pending.Count} file(s) across {sessionCount} parallel worker(s)" +
                         (racePerSession > 1 ? $", {racePerSession} race slots each" : "") + "…");
 
+        var batchWatch = System.Diagnostics.Stopwatch.StartNew();
         int solved = 0, failed = 0, completed = 0;
         double rmsSum = 0;
         var accLock = new object();
@@ -107,7 +108,10 @@ public static class BatchSolveService
                         progress.Report($"  ⚠  Could not read header from {name}: {ex.Message}");
                     }
 
+                    var fileWatch = System.Diagnostics.Stopwatch.StartNew();
                     var outcome = await session.SolveOneAsync(path, ra, dec, radiusDeg, overwriteExisting, ct);
+                    outcome.Elapsed = fileWatch.Elapsed;
+                    var took = DurationFormat.Format(fileWatch.Elapsed);
 
                     int done;
                     lock (accLock)
@@ -119,8 +123,8 @@ public static class BatchSolveService
                     }
 
                     progress.Report(outcome.Success
-                        ? $"[{done}/{pending.Count}] ✓  {name} — {outcome.Result?.NumMatched}/{outcome.Result?.NumDetected} matched, RMS {outcome.Result?.RmsPixels:F2}px"
-                        : $"[{done}/{pending.Count}] ✗  {name} — {outcome.ErrorMessage}");
+                        ? $"[{done}/{pending.Count}] ✓  {name} — {outcome.Result?.NumMatched}/{outcome.Result?.NumDetected} matched, RMS {outcome.Result?.RmsPixels:F2}px, {took}"
+                        : $"[{done}/{pending.Count}] ✗  {name} — {outcome.ErrorMessage} ({took})");
 
                     onResult?.Invoke(outcome);
                 }
@@ -138,7 +142,7 @@ public static class BatchSolveService
 
         double? meanRms = solved > 0 ? rmsSum / solved : null;
         var meanRmsText = meanRms.HasValue ? $", mean RMS {meanRms:F2}px" : "";
-        progress.Report($"Batch complete — {solved} solved, {failed} failed, {skipped} already solved (skipped){meanRmsText}.");
+        progress.Report($"Batch complete in {DurationFormat.Format(batchWatch.Elapsed)} — {solved} solved, {failed} failed, {skipped} already solved (skipped){meanRmsText}.");
         return new BatchSolveSummary(solved, failed, skipped, meanRms);
     }
 }

@@ -112,7 +112,13 @@ public partial class SolveViewModel : ViewModelBase
         OnJobStarting?.Invoke();
         IsBusy = true;
         StatusIsError = false;
-        StatusText = "Solving…";
+
+        // Live elapsed time while the solve runs, so the user can see it is still working.
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        StatusText = "Solving… 0.0 s";
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        timer.Tick += (_, _) => StatusText = $"Solving… {DurationFormat.Format(stopwatch.Elapsed)}";
+        timer.Start();
         try
         {
             double? ra  = NumericParseService.TryParse(RaText, out var raV)  ? raV  : null;
@@ -122,15 +128,19 @@ public partial class SolveViewModel : ViewModelBase
             var outcome = await WarmSolverService.SolveOneAsync(
                 FilePath, ra, dec, RadiusDeg, _cfg.OverwriteExisting, catalogDir, default);
 
+            timer.Stop();
+            outcome.Elapsed = stopwatch.Elapsed;
+            var took = DurationFormat.Format(stopwatch.Elapsed);
             StatusIsError = !outcome.Success;
             StatusText = outcome.Success
-                ? $"Solved — {outcome.Result?.NumMatched}/{outcome.Result?.NumDetected} matched"
-                : $"Failed — {outcome.ErrorMessage}";
+                ? $"Solved in {took} — {outcome.Result?.NumMatched}/{outcome.Result?.NumDetected} matched"
+                : $"Failed after {took} — {outcome.ErrorMessage}";
 
             OnSolved?.Invoke(outcome);
         }
         finally
         {
+            timer.Stop();
             IsBusy = false;
         }
     }

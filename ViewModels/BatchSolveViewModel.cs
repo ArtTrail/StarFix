@@ -202,7 +202,14 @@ public partial class BatchSolveViewModel : ViewModelBase
         OnJobStarting?.Invoke();
         LogLines.Clear();
         IsRunning = true;
-        Status = $"Running {paths.Count} file(s)…";
+
+        // Live elapsed time for the whole batch, so the user can see how long it has run.
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        string Running() => $"Running {paths.Count} file(s)… {DurationFormat.Format(stopwatch.Elapsed)}";
+        Status = Running();
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        timer.Tick += (_, _) => Status = Running();
+        timer.Start();
         _cts = new CancellationTokenSource();
         // Progress<T> marshals back onto the UI thread captured here (Start runs on it), so
         // mutating the ObservableCollection from the callback is safe.
@@ -214,21 +221,25 @@ public partial class BatchSolveViewModel : ViewModelBase
             var summary = await BatchSolveService.RunAsync(
                 paths, RadiusDeg, _cfg.OverwriteExisting,
                 catalogDir, _cfg.MaxWorkers, progress, OnResult, _cts.Token);
+            timer.Stop();
             var meanRmsText = summary.MeanRmsPixels.HasValue ? $", mean RMS {summary.MeanRmsPixels:F2}px" : "";
-            Status = $"Batch finished — {summary.Solved} solved, {summary.Failed} failed, " +
+            Status = $"Batch finished in {DurationFormat.Format(stopwatch.Elapsed)} — {summary.Solved} solved, {summary.Failed} failed, " +
                      $"{summary.Skipped} already solved (skipped){meanRmsText}.";
         }
         catch (OperationCanceledException)
         {
-            Status = "Cancelled.";
+            timer.Stop();
+            Status = $"Cancelled after {DurationFormat.Format(stopwatch.Elapsed)}.";
         }
         catch (Exception ex)
         {
-            Status = $"Batch failed: {ex.Message}";
+            timer.Stop();
+            Status = $"Batch failed after {DurationFormat.Format(stopwatch.Elapsed)}: {ex.Message}";
             SessionLogService.Write($"[Batch] Run failed: {ex}");
         }
         finally
         {
+            timer.Stop();
             IsRunning = false;
         }
     }

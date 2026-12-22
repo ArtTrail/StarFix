@@ -26,4 +26,8 @@ public class SolveOutcome
     public string? ErrorMessage { get; init; }
     public SolveResultJson? Result { get; init; }
     public DateTime CompletedAt { get; init; } = DateTime.Now;
+
+    /// <summary>Wall-clock time the solve took, as seen by the app (set by the caller that
+    /// timed it: the Solve button or the batch loop). Null if it wasn't timed.</summary>
+    public TimeSpan? Elapsed { get; set; }
 }
