@@ -29,6 +29,53 @@ public static class PlateSolveService
         return targetPath;
     }
 
+    /// <summary>New-file mode copies the source before solving (ResolveTargetPath). When the
+    /// solve fails — an error result, an exception or a cancel — that copy is just an unsolved
+    /// duplicate, and its "_solved_N" name would wrongly mark the original as solved. This runs
+    /// the solve against the target path and deletes the copy on any failure. A failed outcome
+    /// then names the original file, since the copy no longer exists. Overwrite mode never made
+    /// a copy, so nothing is deleted there.</summary>
+    public static async Task<SolveOutcome> SolveWithCopyCleanupAsync(
+        string sourcePath, bool overwriteExisting, Func<string, Task<SolveOutcome>> solve)
+    {
+        var targetPath = ResolveTargetPath(sourcePath, overwriteExisting);
+        bool isCopy = !string.Equals(targetPath, sourcePath, StringComparison.OrdinalIgnoreCase);
+        SolveOutcome outcome;
+        try
+        {
+            outcome = await solve(targetPath);
+        }
+        catch
+        {
+            if (isCopy) DeleteFailedCopy(targetPath);
+            throw;
+        }
+
+        if (outcome.Success || !isCopy)
+            return outcome;
+
+        DeleteFailedCopy(targetPath);
+        return new SolveOutcome
+        {
+            SourcePath = outcome.SourcePath, SolvedPath = outcome.SourcePath, Success = false,
+            ErrorMessage = outcome.ErrorMessage, Result = outcome.Result,
+            CompletedAt = outcome.CompletedAt, Elapsed = outcome.Elapsed,
+        };
+    }
+
+    private static void DeleteFailedCopy(string copyPath)
+    {
+        try
+        {
+            if (File.Exists(copyPath)) File.Delete(copyPath);
+            SessionLogService.Write($"[PlateSolve] Deleted unsolved copy {Path.GetFileName(copyPath)} after a failed solve.");
+        }
+        catch (Exception ex)
+        {
+            SessionLogService.Write($"[PlateSolve] Could not delete unsolved copy {copyPath}: {ex.Message}");
+        }
+    }
+
     /// <summary>After a successful overwrite-mode solve, renames the file to add a "_WCS"
     /// suffix — new-file mode already gets a visible "_solved_N" marker in its filename, but
     /// overwrite mode previously left the name completely unchanged, with no visible sign a
@@ -66,12 +113,17 @@ public static class PlateSolveService
     /// CLI (the whole point of astap-compat mode) will look for that exact filename
     /// afterward. Renaming it out from under that caller would silently break the very
     /// compatibility this mode exists for.</summary>
-    public static async Task<SolveOutcome> SolveOneAsync(
+    public static Task<SolveOutcome> SolveOneAsync(
         string sourcePath, double? ra, double? dec, double radiusDeg, bool overwriteExisting,
-        string? catalogDir, bool dryRun, bool applyWcsSuffix, CancellationToken ct)
-    {
-        var targetPath = ResolveTargetPath(sourcePath, overwriteExisting);
+        string? catalogDir, bool dryRun, bool applyWcsSuffix, CancellationToken ct) =>
+        SolveWithCopyCleanupAsync(sourcePath, overwriteExisting, targetPath =>
+            SolveTargetAsync(sourcePath, targetPath, ra, dec, radiusDeg, overwriteExisting,
+                             catalogDir, dryRun, applyWcsSuffix, ct));
 
+    private static async Task<SolveOutcome> SolveTargetAsync(
+        string sourcePath, string targetPath, double? ra, double? dec, double radiusDeg,
+        bool overwriteExisting, string? catalogDir, bool dryRun, bool applyWcsSuffix, CancellationToken ct)
+    {
         if (!SolverRuntimeService.IsAvailable)
         {
             SessionLogService.Write($"[PlateSolve] ERROR — solver executable not found at {SolverRuntimeService.ExePath}");

@@ -72,21 +72,29 @@ public class BatchSolverSession : IDisposable
         SessionLogService.Write("[BatchSolverSession] Started persistent solver process.");
     }
 
-    public async Task<SolveOutcome> SolveOneAsync(
+    public Task<SolveOutcome> SolveOneAsync(
         string sourcePath, double? ra, double? dec, double radiusDeg, bool overwriteExisting, CancellationToken ct)
     {
         if (_process is null || _process.HasExited)
             throw new InvalidOperationException("BatchSolverSession is not running — call Start() first.");
 
         ct.ThrowIfCancellationRequested();
-        var targetPath = PlateSolveService.ResolveTargetPath(sourcePath, overwriteExisting);
+        // A failed solve's new-file copy is deleted (see SolveWithCopyCleanupAsync).
+        return PlateSolveService.SolveWithCopyCleanupAsync(sourcePath, overwriteExisting,
+            targetPath => SolveTargetAsync(sourcePath, targetPath, radiusDeg, ra, dec, overwriteExisting, ct));
+    }
 
+    private async Task<SolveOutcome> SolveTargetAsync(
+        string sourcePath, string targetPath, double radiusDeg, double? ra, double? dec,
+        bool overwriteExisting, CancellationToken ct)
+    {
+        var process = _process ?? throw new InvalidOperationException("BatchSolverSession is not running — call Start() first.");
         await _lock.WaitAsync(ct);
         try
         {
             var request = new { file = targetPath, ra, dec, radius = radiusDeg };
-            await _process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request));
-            await _process.StandardInput.FlushAsync();
+            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request));
+            await process.StandardInput.FlushAsync();
 
             // A solve can legitimately run for a while (solve.py's own internal budget allows
             // up to ~180s on a hard field), and there's no in-band way to ask the Python side
@@ -97,9 +105,9 @@ public class BatchSolverSession : IDisposable
             // the user cancels mid-request, the whole process (and therefore the whole session)
             // is torn down immediately, same as a full-batch cancel is supposed to do.
             string? responseLine;
-            using (ct.Register(static state => { try { ((Process)state!).Kill(entireProcessTree: true); } catch { } }, _process))
+            using (ct.Register(static state => { try { ((Process)state!).Kill(entireProcessTree: true); } catch { } }, process))
             {
-                responseLine = await _process.StandardOutput.ReadLineAsync();
+                responseLine = await process.StandardOutput.ReadLineAsync();
             }
             ct.ThrowIfCancellationRequested();
 
