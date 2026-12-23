@@ -392,6 +392,48 @@ def estimate_fov_radius_deg(header, naxis1: int, naxis2: int):
 _TZ_OFFSET_RE = re.compile(r"^(?P<naive>.+?)(?P<sign>[+-])(?P<hh>\d{2}):?(?P<mm>\d{2})$")
 
 
+# Issue: per-session catalog cache. In a batch the same field is queried for every frame; the
+# hint position moves only by mount jitter and dithering (arcseconds), so the previous frame's
+# catalog (after proper motion) is reused when the new query is the same size, centred within
+# 2% of the cone radius of the cached one, and the epoch is within a day. Against a cone of
+# FOV + 0.5 deg margin, that shift is far inside the margin. STARFIX_CATALOG_CACHE=0 disables it.
+_catalog_cache = None
+
+
+def _catalog_stars(ra_hint, dec_hint, cone_radius_deg, max_stars, obs_epoch):
+    """(ids, ra, dec, world SkyCoord, n_stars) for the cone, proper motion applied — from the
+    cache when the previous query covers it, else from the Gaia catalog."""
+    global _catalog_cache
+    use_cache = os.environ.get("STARFIX_CATALOG_CACHE", "1") != "0"
+    c = _catalog_cache
+    if use_cache and c is not None and c["max_stars"] == max_stars \
+            and abs(c["radius"] - cone_radius_deg) < 1e-6 \
+            and ((c["epoch"] is None and obs_epoch is None)
+                 or (c["epoch"] is not None and obs_epoch is not None
+                     and abs(c["epoch"] - obs_epoch) < 1.0 / 365.25)):
+        sep = SkyCoord(c["ra0"], c["dec0"], unit="deg").separation(
+            SkyCoord(ra_hint, dec_hint, unit="deg")).deg
+        if sep <= 0.02 * cone_radius_deg:
+            return c["ids"], c["ra"], c["dec"], c["world"], c["n"]
+
+    stars = catalog.query_region(ra_hint, dec_hint, cone_radius_deg, max_stars=max_stars)
+    if len(stars) < 3:
+        raise RuntimeError(f"Only {len(stars)} Gaia stars found in the search region — need at least 3.")
+    cat_ids = np.array([s[0] for s in stars])
+    cat_ra = np.array([s[1] for s in stars])
+    cat_dec = np.array([s[2] for s in stars])
+    if obs_epoch is not None:
+        cat_pmra = np.array([s[3] for s in stars])
+        cat_pmdec = np.array([s[4] for s in stars])
+        cat_ra, cat_dec = projection.apply_proper_motion(cat_ra, cat_dec, cat_pmra, cat_pmdec, obs_epoch)
+    world = SkyCoord(ra=cat_ra, dec=cat_dec, unit="deg", frame="icrs")
+    if use_cache:
+        _catalog_cache = dict(ra0=ra_hint, dec0=dec_hint, radius=cone_radius_deg, max_stars=max_stars,
+                              epoch=obs_epoch, ids=cat_ids, ra=cat_ra, dec=cat_dec, world=world,
+                              n=len(stars))
+    return cat_ids, cat_ra, cat_dec, world, len(stars)
+
+
 def parse_obs_epoch(header):
     """Return the observation epoch as a decimal year, or None if no usable
     date field is present.
@@ -991,20 +1033,9 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
     fov_radius_deg = estimate_fov_radius_deg(header, data.shape[1], data.shape[0])
     cone_radius_deg = radius_deg if fov_radius_deg is None else fov_radius_deg + radius_deg
 
-    stars = catalog.query_region(ra_hint, dec_hint, cone_radius_deg, max_stars=max_stars)
-    if len(stars) < 3:
-        raise RuntimeError(f"Only {len(stars)} Gaia stars found in the search region — need at least 3.")
-    cat_ids = np.array([s[0] for s in stars])
-    cat_ra = np.array([s[1] for s in stars])
-    cat_dec = np.array([s[2] for s in stars])
-    cat_pmra = np.array([s[3] for s in stars])
-    cat_pmdec = np.array([s[4] for s in stars])
-
     obs_epoch = parse_obs_epoch(header)
-    if obs_epoch is not None:
-        cat_ra, cat_dec = projection.apply_proper_motion(cat_ra, cat_dec, cat_pmra, cat_pmdec, obs_epoch)
-
-    all_world = SkyCoord(ra=cat_ra, dec=cat_dec, unit="deg", frame="icrs")
+    cat_ids, cat_ra, cat_dec, all_world, n_catalog = _catalog_stars(
+        ra_hint, dec_hint, cone_radius_deg, max_stars, obs_epoch)
 
     xi, eta = projection.gnomonic_project(cat_ra, cat_dec, ra_hint, dec_hint)
     catalog_xy = np.column_stack([xi, eta])
@@ -1138,7 +1169,7 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
             return {
                 "wcs": t_wcs,
                 "num_detected": t_measured,
-                "num_catalog": len(stars),
+                "num_catalog": n_catalog,
                 "num_matched": len(t_world),
                 "matched_gaia_ids": t_ids,
                 "rms_pixels": t_rms,
@@ -1170,7 +1201,7 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
                 return {
                     "wcs": seed_wcs,
                     "num_detected": len(seed_detected),
-                    "num_catalog": len(stars),
+                    "num_catalog": n_catalog,
                     "num_matched": len(seed_keep_cat),
                     "matched_gaia_ids": matched_ids.tolist(),
                     "rms_pixels": seed_rms_px,
@@ -1231,7 +1262,7 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
     return {
         "wcs": wcs,
         "num_detected": len(detected),
-        "num_catalog": len(stars),
+        "num_catalog": n_catalog,
         "num_matched": num_matched,
         "matched_gaia_ids": matched_ids.tolist(),
         "rms_pixels": rms_px,
@@ -1583,7 +1614,19 @@ def main():
                          help="Persistent batch mode — read JSON requests from stdin, one file "
                               "per line, until EOF (see run_server's docstring). Used by StarFix's "
                               "Batch Solve instead of relaunching this exe per file.")
+    sip = parser.add_mutually_exclusive_group()
+    sip.add_argument("--sip", action="store_true",
+                     help="Fit SIP lens-distortion terms when the field measurably needs them "
+                          "(same as STARFIX_SIP=1). Only for software that reads SIP: a reader "
+                          "that uses only the CD matrix is less accurate at the frame edges with "
+                          "a SIP solution than with a linear one.")
+    sip.add_argument("--no-sip", action="store_true",
+                     help="Never fit distortion terms, overriding STARFIX_SIP (the default).")
     args = parser.parse_args()
+    if args.sip:
+        os.environ["STARFIX_SIP"] = "1"
+    elif args.no_sip:
+        os.environ["STARFIX_SIP"] = "0"
 
     if args.server:
         run_server()
