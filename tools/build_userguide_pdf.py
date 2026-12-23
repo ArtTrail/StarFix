@@ -33,8 +33,8 @@ FIGURES = {
                          "search radius, Batch performance and the Gaia catalog folder.", 2)],
     3: [("batch-solve.png", "Batch Solve after a 12-frame M 15 run: one line per file with matched stars, "
                             "RMS and solve time, and the total at the end.", 1)],
-    4: [("main-after-batch.png", "Each batch result also appears as a card in the main window's Results panel.", 1)],
-    7: [("diagnostics.png", "Tools → Diagnostics: the session log, here after a single solve and a batch.", None)],
+    5: [("main-after-batch.png", "Each batch result also appears as a card in the main window's Results panel.", 1)],
+    8: [("diagnostics.png", "Tools → Diagnostics: the session log, here after a single solve and a batch.", None)],
 }
 
 
@@ -45,8 +45,10 @@ def version():
 
 def linkify(text):
     t = html.escape(text)
-    return re.sub(r"(https?://[^\s<>&]+[^\s<>&.,;:)])",
-                  lambda m: f'<a href="{m.group(1)}">{m.group(1)}</a>', t)
+    t = re.sub(r"(https?://[^\s<>&]+[^\s<>&.,;:)])",
+               lambda m: f'<a href="{m.group(1)}">{m.group(1)}</a>', t)
+    # Keep command-line flags (--sip, -spd) whole: never break a line after their dashes.
+    return re.sub(r"(?<![\w/-])(--?[a-z][\w-]*)", r'<span style="white-space:nowrap">\1</span>', t)
 
 
 def figure(name, caption):

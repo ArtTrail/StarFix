@@ -155,6 +155,7 @@ public partial class UserGuideView : UserControl
     private void GoToSection9(object? sender, RoutedEventArgs e) => ScrollToSection(Section9);
     private void GoToSection10(object? sender, RoutedEventArgs e) => ScrollToSection(Section10);
     private void GoToSection11(object? sender, RoutedEventArgs e) => ScrollToSection(Section11);
+    private void GoToSection12(object? sender, RoutedEventArgs e) => ScrollToSection(Section12);
 
     private void OnBackToTopClick(object? sender, RoutedEventArgs e) =>
         MainScrollViewer.Offset = new Vector(MainScrollViewer.Offset.X, 0);

@@ -71,14 +71,15 @@
                     <Button Classes="link" Content="1. Solving a single image" Click="GoToSection1"/>
                     <Button Classes="link" Content="2. Overwrite vs. new file" Click="GoToSection2"/>
                     <Button Classes="link" Content="3. Batch solving" Click="GoToSection3"/>
-                    <Button Classes="link" Content="4. Results and summaries" Click="GoToSection4"/>
-                    <Button Classes="link" Content="5. The Gaia catalog" Click="GoToSection5"/>
-                    <Button Classes="link" Content="6. Keeping StarFix up to date" Click="GoToSection6"/>
-                    <Button Classes="link" Content="7. Common error messages" Click="GoToSection7"/>
-                    <Button Classes="link" Content="8. Under the hood: packages, pipeline, and algorithms" Click="GoToSection8"/>
-                    <Button Classes="link" Content="9. Headless / command-line mode" Click="GoToSection9"/>
-                    <Button Classes="link" Content="10. Compressed FITS (.fz)" Click="GoToSection10"/>
-                    <Button Classes="link" Content="11. References" Click="GoToSection11"/>
+                    <Button Classes="link" Content="4. Lens distortion (SIP)" Click="GoToSection4"/>
+                    <Button Classes="link" Content="5. Results and summaries" Click="GoToSection5"/>
+                    <Button Classes="link" Content="6. The Gaia catalog" Click="GoToSection6"/>
+                    <Button Classes="link" Content="7. Keeping StarFix up to date" Click="GoToSection7"/>
+                    <Button Classes="link" Content="8. Common error messages" Click="GoToSection8"/>
+                    <Button Classes="link" Content="9. Under the hood: packages, pipeline, and algorithms" Click="GoToSection9"/>
+                    <Button Classes="link" Content="10. Headless / command-line mode" Click="GoToSection10"/>
+                    <Button Classes="link" Content="11. Compressed FITS (.fz)" Click="GoToSection11"/>
+                    <Button Classes="link" Content="12. References" Click="GoToSection12"/>
                 </StackPanel>
 
                 <TextBlock x:Name="Section1" Classes="h2" Text="1. Solving a single image" Margin="0,16,0,0"/>
@@ -87,13 +88,13 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="While the solve runs, the line under the Solve button counts up the elapsed time (&quot;Solving… 2.3 s&quot;); when it finishes it shows how long it took. The same time appears at the top of the file's Results card, next to the time it finished."/>
                 <TextBlock TextWrapping="Wrap"
-                           Text=".fits, .fit, .fts, and .fz (tile-compressed: RICE_1, GZIP_1 or GZIP_2 — see section 10) files are all supported — a compressed file's WCS is written into its actual image extension, not the empty shell in front of it, so tools reading it back find it in the same place they would for an uncompressed file."/>
+                           Text=".fits, .fit, .fts, and .fz (tile-compressed: RICE_1, GZIP_1 or GZIP_2 — see section 11) files are all supported — a compressed file's WCS is written into its actual image extension, not the empty shell in front of it, so tools reading it back find it in the same place they would for an uncompressed file."/>
 
                 <TextBlock x:Name="Section2" Classes="h2" Text="2. Overwrite vs. new file" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="In Settings, choose whether a successful solve overwrites the original FITS file's WCS header in place (matching ASTAP's default behavior), or writes into a new copy named '&lt;file&gt;_solved_1.fits' (incrementing) alongside the original, leaving it untouched. New-file mode is the default."/>
                 <TextBlock TextWrapping="Wrap" Margin="0,8,0,0"
-                           Text="Settings also has Fit lens distortion (off by default). When it's on, StarFix adds SIP distortion terms to a solution if the field measurably needs them: there must be enough matched stars (25 or more), and the distortion terms must predict stars held back from the fit at least 5% better than a plain linear solution. Otherwise the solution stays linear. On fields with optical distortion this makes positions much more accurate toward the frame edges — on a C11 comet field the typical error fell from 0.94 to 0.29 pixels, and at the corners of M 15 frames from 2.2 to 0.6 pixels. The header then uses the standard RA---TAN-SIP form with forward (A/B) and inverse (AP/BP) terms. Leave it off if you use the solved files in VariLab, TransitLab or TOI Factory: they read only the linear part of the solution, which on its own is less accurate at the edges than StarFix's normal linear solution. FluxLab reads distortion terms. In a batch, the first frame decides whether distortion is needed and the following frames reuse that decision (checked again every 20 frames), so the extra time is small."/>
+                           Text="Settings also has Fit lens distortion (SIP), off by default — see section 4."/>
 
                 <TextBlock x:Name="Section3" Classes="h2" Text="3. Batch solving" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
@@ -105,19 +106,38 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="Add folder adds files to the list; it never replaces what is already there, so you can add several folders (or a whole target) and start one batch. You can pick several folders at once with Ctrl-click, and with Include subfolders ticked (the default) every folder below the one you pick is included too, so picking a target's LIGHT folder adds all of its filter folders. Files already in the list are not added twice, and StarFix's own &quot;_solved_N&quot; copies are never added. Clear list empties the list. Files that are already solved are still listed: either the file's own header carries a solved flag (overwrite mode), or a &quot;_solved_N&quot; copy of it already exists alongside it (new-file mode). When you click Start, the whole list is checked; if any already-solved files are found, a popup lets you cancel, or continue and solve them again."/>
 
-                <TextBlock x:Name="Section4" Classes="h2" Text="4. Results and summaries" Margin="0,16,0,0"/>
+                <TextBlock x:Name="Section4" Classes="h2" Text="4. Lens distortion (SIP)" Margin="0,16,0,0"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="SIP stands for Simple Imaging Polynomial: the standard FITS convention for describing optical distortion in a plate solution [14]. A plain solution (the TAN projection) assumes a perfect lens — one scale and one rotation across the whole frame. Real optics, such as focal reducers, flatteners and field curvature, bend the outer field slightly, so the further a star is from the centre, the further its true position can sit from where a plain solution puts it. SIP adds small polynomial correction terms in pixel X and Y on top of the plain solution to take that up."/>
+                <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="Turning it on"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="Settings → Fit lens distortion (SIP), off by default. When it's on, StarFix tries distortion terms on every solve but keeps them only if the field measurably needs them. There must be enough matched stars: 25 or more for second-order terms, 60 or more for third-order. And the terms must predict stars held back from the fit at least 5% better than a plain solution (each half of the matched stars is fitted and tested against the other half). Otherwise the solution stays plain, so turning the setting on never makes a solution worse."/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="When distortion terms are kept, the header uses the standard RA---TAN-SIP form, with forward (A_, B_) terms for pixel → sky and inverse (AP_, BP_) terms for sky → pixel, so other programs can convert in both directions."/>
+                <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="What it gains"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="On fields with optical distortion, positions become much more accurate toward the frame edges. On a C11 comet field the typical error fell from 0.94 to 0.29 pixels, and at the corners of M 15 frames from 2.2 to 0.6 pixels. Near the centre of the frame there is little difference. On fields without measurable distortion the terms are not kept and nothing changes."/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="In a batch, the first frame decides whether distortion is needed and the following frames reuse that decision (checked again every 20 frames), so the extra time is small."/>
+                <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="Which programs read it"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="FluxLab reads distortion terms. VariLab, TransitLab and TOI Factory read only the plain part of the solution — and on a distortion-fitted solution that part on its own is less accurate at the edges than StarFix's normal plain solution. Leave the setting off for files you will measure in those apps."/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="Headless and ASTAP-compatible solves, and programs that run solve.exe directly, are covered in section 10 (--sip, --no-sip and STARFIX_SIP)."/>
+
+                <TextBlock x:Name="Section5" Classes="h2" Text="5. Results and summaries" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="Every completed solve appears as a card in the Results panel with the full solve summary — center coordinates, pixel scale, field of view, rotation, matched star count, and RMS residual. This history is saved automatically and persists across restarts, so nothing is lost when you close and reopen StarFix. The WCS itself is written directly into the solved FITS file's header, the same portable record any other tool (ASTAP, TransitLab, etc.) reads."/>
 
-                <TextBlock x:Name="Section5" Classes="h2" Text="5. The Gaia catalog" Margin="0,16,0,0"/>
+                <TextBlock x:Name="Section6" Classes="h2" Text="6. The Gaia catalog" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="StarFix solves against a local, offline copy of the Gaia DR3 catalog (down to magnitude 17) — no internet connection is needed once it's installed. Use Tools → Download Gaia Catalog the first time you run StarFix; it's about 4.2 GB and only needs to be downloaded once."/>
 
-                <TextBlock x:Name="Section6" Classes="h2" Text="6. Keeping StarFix up to date" Margin="0,16,0,0"/>
+                <TextBlock x:Name="Section7" Classes="h2" Text="7. Keeping StarFix up to date" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="StarFix checks GitHub for a newer release automatically on startup, and any time via Help → Check for Updates. If one's found, a banner offers to download and install it. Accepting downloads the new installer, then StarFix closes itself (it has to — Windows won't let an installer overwrite files a running program still has open) and hands off to the installer, which shows its normal setup wizard and upgrades the existing install in place. There's no separate uninstall step and your settings, results history, logs, and downloaded Gaia catalog are untouched either way, the same as manually running a new installer over an old install."/>
 
-                <TextBlock x:Name="Section7" Classes="h2" Text="7. Common error messages" Margin="0,16,0,0"/>
+                <TextBlock x:Name="Section8" Classes="h2" Text="8. Common error messages" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="A failed solve shows the exact error from the solver. Most of these point to something about the frame itself, not a bug — here's what each one usually means:"/>
 
@@ -157,7 +177,7 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="Tools → Diagnostics shows the log for the current session, and lets you save it or open an earlier one. Besides the solver's own messages, the log records what you did, on lines marked [UI]: every button, checkbox and menu choice, each field you changed (with its old and new value; long multi-line text such as a feedback description is recorded only as a character count), each file or folder you picked, and each window opened or closed, with the window it happened in. That lets a problem report show exactly the steps that led up to it. The log stays on your computer and is only sent if you attach it to a report yourself. StarFix keeps the 5 most recent session logs and deletes older ones."/>
 
-                <TextBlock x:Name="Section8" Classes="h2" Text="8. Under the hood: packages, pipeline, and algorithms" Margin="0,16,0,0"/>
+                <TextBlock x:Name="Section9" Classes="h2" Text="9. Under the hood: packages, pipeline, and algorithms" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="StarFix's solver is a Python program (packaged as a standalone solve.exe via PyInstaller, bundled inside PySolver\solve\ — no separate Python install is needed to run StarFix). It's built on a handful of open-source scientific Python packages: astropy [1] (FITS I/O, WCS, sky coordinates, time/epoch handling, image statistics), photutils [2] (star detection), astroalign [3] (geometric star-pattern matching), astropy_healpix (spatial indexing for the local Gaia catalog, using the HEALPix scheme [6]), scipy [8] (nearest-neighbor lookups), and numpy [9] throughout."/>
 
@@ -175,7 +195,7 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="The right star-detection FWHM and how many stars to feed the matcher aren't known in advance, so StarFix tries several of each — and races those combinations concurrently (separate processes) rather than one at a time. Within a same-target batch, each file after the first also tries a shortcut first, reusing the previous file's already-solved position, rotation, and parity, before falling back to the full search if that doesn't check out (see section 3)."/>
 
-                <TextBlock x:Name="Section9" Classes="h2" Text="9. Headless / command-line mode" Margin="0,16,0,0"/>
+                <TextBlock x:Name="Section10" Classes="h2" Text="10. Headless / command-line mode" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="StarFix.exe can be called from another app or script without ever showing its window:"/>
                 <TextBlock TextWrapping="Wrap" FontFamily="Consolas,Courier New,monospace"
@@ -213,7 +233,7 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="This mode is only worth using for software you don't control the source of. For your own tools, call --solve directly instead (see above) — it's StarFix's native interface, with no hours/degrees or SPD/declination conversions to get backwards."/>
 
-                <TextBlock x:Name="Section10" Classes="h2" Text="10. Compressed FITS (.fz)" Margin="0,16,0,0"/>
+                <TextBlock x:Name="Section11" Classes="h2" Text="11. Compressed FITS (.fz)" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="A .fz (or .fits.fz) file is a FITS image stored with the FITS tiled image compression convention [12]: the image is cut into tiles and each tile is compressed separately. N.I.N.A. can save frames this way, and FITS Calibrator can write calibrated frames this way. StarFix solves them exactly like ordinary FITS files, in single, batch and headless mode, and the Results card shows which compression the file uses."/>
                 <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="Compression types StarFix reads"/>
@@ -229,7 +249,7 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="When StarFix writes its plate solution into a .fz file (in place, or into the new _WCS copy), only the header changes: the compressed image tiles are left exactly as they were, byte for byte. In particular a quantized floating-point frame is never re-quantized, so solving a file never makes it lossier."/>
 
-                <TextBlock x:Name="Section11" Classes="h2" Text="11. References" Margin="0,16,0,0"/>
+                <TextBlock x:Name="Section12" Classes="h2" Text="12. References" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap" Text="[1] Astropy Collaboration, Price-Whelan, A. M., et al. 2022, &quot;The Astropy Project: Sustaining and Growing a Community-oriented Open-source Project and the Latest Major Release (v5.0),&quot; The Astrophysical Journal, 935, 167."/>
                 <TextBlock TextWrapping="Wrap" Text="[2] Bradley, L., Sipőcz, B., Robitaille, T., et al., &quot;astropy/photutils&quot; (Zenodo). See photutils.readthedocs.io for the current citation record."/>
                 <TextBlock TextWrapping="Wrap" Text="[3] Beroiz, M., Cabral, J. B., &amp; Sanchez, B. 2020, &quot;Astroalign: A Python module for astronomical image registration,&quot; Astronomy and Computing, 32, 100384."/>
@@ -243,6 +263,7 @@
                 <TextBlock TextWrapping="Wrap" Text="[11] Pence, W. D., White, R. L., &amp; Seaman, R. 2010, &quot;Optimal Compression of Floating-Point Astronomical Images Without Significant Loss of Information,&quot; Publications of the Astronomical Society of the Pacific, 122, 1065. arXiv:1007.1179"/>
                 <TextBlock TextWrapping="Wrap" Text="[12] FITS Tiled Image Compression Convention, NASA FITS Support Office: https://fits.gsfc.nasa.gov/registry/tilecompression.html"/>
                 <TextBlock TextWrapping="Wrap" Text="[13] NASA HEASARC, fpack/funpack documentation: https://heasarc.gsfc.nasa.gov/docs/software/fitsio/fpack/fpack.html"/>
+                <TextBlock TextWrapping="Wrap" Text="[14] Shupe, D. L., Moshir, M., Li, J., et al. 2005, &quot;The SIP Convention for Representing Distortion in FITS Image Headers,&quot; Astronomical Data Analysis Software and Systems XIV, ASP Conference Series 347, 491."/>
 
                 <Border Height="60"/>
 
