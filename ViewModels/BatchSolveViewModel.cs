@@ -189,9 +189,11 @@ public partial class BatchSolveViewModel : ViewModelBase
         // (which bypasses that filter entirely) or hand-edited after an Add folder — so this
         // is the one place that reliably catches every path regardless of how it got in.
         var alreadySolvedCount = paths.Count(AlreadySolvedService.IsAlreadySolved);
+        bool resolveAlreadySolved = false;
         if (alreadySolvedCount > 0 && ConfirmAlreadySolvedFunc is not null)
         {
             var proceed = await ConfirmAlreadySolvedFunc(alreadySolvedCount, paths.Count);
+            resolveAlreadySolved = proceed;
             if (!proceed)
             {
                 Status = "Cancelled — already-solved files were in the list.";
@@ -236,7 +238,7 @@ public partial class BatchSolveViewModel : ViewModelBase
         {
             var summary = await BatchSolveService.RunAsync(
                 paths, RadiusDeg, _cfg.OverwriteExisting,
-                catalogDir, _cfg.MaxWorkers, progress, onResult, _cts.Token);
+                catalogDir, _cfg.MaxWorkers, progress, onResult, _cts.Token, resolveAlreadySolved);
             timer.Stop();
             var meanRmsText = summary.MeanRmsPixels.HasValue ? $", mean RMS {summary.MeanRmsPixels:F2}px" : "";
             Status = $"Batch finished in {DurationFormat.Format(stopwatch.Elapsed)} — {summary.Solved} of {summary.Solved + summary.Failed} solved, {summary.Failed} failed, " +

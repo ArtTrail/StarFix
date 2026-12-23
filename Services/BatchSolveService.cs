@@ -30,7 +30,7 @@ public static class BatchSolveService
     public static async Task<BatchSolveSummary> RunAsync(
         IReadOnlyList<string> filePaths, double radiusDeg, bool overwriteExisting,
         string? catalogDir, int maxWorkers, IProgress<string> progress,
-        Action<SolveOutcome>? onResult, CancellationToken ct)
+        Action<SolveOutcome>? onResult, CancellationToken ct, bool resolveAlreadySolved = false)
     {
         // Pre-scan: already-solved files are reported and dropped up front, so the worker pool
         // only ever sees files that actually need solving. Covers both overwrite mode (source's
@@ -41,7 +41,9 @@ public static class BatchSolveService
         foreach (var path in filePaths)
         {
             ct.ThrowIfCancellationRequested();
-            if (AlreadySolvedService.IsAlreadySolved(path))
+            // resolveAlreadySolved: the user chose "Continue anyway (they'll be re-solved)" in
+            // the already-solved popup. Before, this check still skipped them all regardless.
+            if (!resolveAlreadySolved && AlreadySolvedService.IsAlreadySolved(path))
             {
                 skipped++;
                 progress.Report($"{Path.GetFileName(path)} — already solved, skipping");
