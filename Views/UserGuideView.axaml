@@ -177,6 +177,10 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="Tools → Diagnostics shows the log for the current session, and lets you save it or open an earlier one. Besides the solver's own messages, the log records what you did, on lines marked [UI]: every button, checkbox and menu choice, each field you changed (with its old and new value; long multi-line text such as a feedback description is recorded only as a character count), each file or folder you picked, and each window opened or closed, with the window it happened in. That lets a problem report show exactly the steps that led up to it. The log stays on your computer and is only sent if you attach it to a report yourself. StarFix keeps the 5 most recent session logs and deletes older ones."/>
 
+                <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="Getting help"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="Help → Support shows the email address for help with StarFix, as a link that opens a new email in your mail program, with a Copy button if you'd rather paste it. Please include your StarFix version (shown in the Support window) and what you were doing. To report a bug or suggest a change, use Help → Submit Feedback."/>
+
                 <TextBlock x:Name="Section9" Classes="h2" Text="9. Under the hood: packages, pipeline, and algorithms" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="StarFix's solver is a Python program (packaged as a standalone solve.exe via PyInstaller, bundled inside PySolver\solve\ — no separate Python install is needed to run StarFix). It's built on a handful of open-source scientific Python packages: astropy [1] (FITS I/O, WCS, sky coordinates, time/epoch handling, image statistics), photutils [2] (star detection), astroalign [3] (geometric star-pattern matching), astropy_healpix (spatial indexing for the local Gaia catalog, using the HEALPix scheme [6]), scipy [8] (nearest-neighbor lookups), and numpy [9] throughout."/>

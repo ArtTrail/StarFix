@@ -36,6 +36,8 @@
                 <Separator/>
                 <MenuItem Header="Submit Feedback"
                           Click="OnBugReportClick"/>
+                <MenuItem Header="Support"
+                          Click="OnSupportClick"/>
                 <Separator/>
                 <MenuItem Header="About StarFix"
                           Click="OnAboutClick"/>

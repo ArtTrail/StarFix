@@ -1,0 +1,36 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="StarFix.Views.SupportView">
+
+    <!-- #22: Help → Support. Same look as About StarFix. -->
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <Border Padding="36,28,36,28">
+        <StackPanel Spacing="0">
+
+            <Image Source="avares://StarFix/Assets/StarFix_logo.png" Width="72" Height="72"
+                   HorizontalAlignment="Center" Margin="0,0,0,10"/>
+            <TextBlock Classes="title" Text="StarFix Support" HorizontalAlignment="Center"/>
+            <TextBlock x:Name="VersionText" Classes="hint" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+
+            <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="0,18,0,18"/>
+
+            <TextBlock TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" FontSize="15"
+                       Text="For help with StarFix, questions or problems, email:"/>
+
+            <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,12,0,0">
+                <HyperlinkButton x:Name="EmailLink" Content="art.trail@icloud.com" FontSize="17"
+                                 Click="OnEmailClick" VerticalAlignment="Center"
+                                 ToolTip.Tip="Opens a new email in your mail program."/>
+                <Button Classes="toolbar" x:Name="CopyButton" Content="Copy" Click="OnCopyClick"
+                        VerticalAlignment="Center" ToolTip.Tip="Copies the email address."/>
+            </StackPanel>
+            <TextBlock x:Name="CopiedText" Classes="hint" HorizontalAlignment="Center" Margin="0,6,0,0" Text=" "/>
+
+            <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="0,12,0,18"/>
+
+            <TextBlock TextWrapping="Wrap" Classes="hint" TextAlignment="Center" HorizontalAlignment="Center" FontSize="14"
+                       Text="Please include your StarFix version (shown above) and what you were doing. Bug reports and suggestions can also be sent with Help → Submit Feedback."/>
+        </StackPanel>
+    </Border>
+    </ScrollViewer>
+</UserControl>
