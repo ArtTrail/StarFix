@@ -5,6 +5,14 @@
 
     <Application.Resources>
         <ResourceDictionary>
+            <!-- Fluent's accent (checkboxes, focus, progress) set to Nord frost instead of Windows blue. -->
+            <Color x:Key="SystemAccentColor">#5e81ac</Color>
+            <Color x:Key="SystemAccentColorDark1">#4f6f96</Color>
+            <Color x:Key="SystemAccentColorDark2">#435d80</Color>
+            <Color x:Key="SystemAccentColorDark3">#3b4f6b</Color>
+            <Color x:Key="SystemAccentColorLight1">#81a1c1</Color>
+            <Color x:Key="SystemAccentColorLight2">#88c0d0</Color>
+            <Color x:Key="SystemAccentColorLight3">#8fbcbb</Color>
             <!-- ── Nord colour palette (matches TransitLab / VariLab) ─────────── -->
             <SolidColorBrush x:Key="BrushBg"      Color="#2e3440"/>
             <SolidColorBrush x:Key="BrushBg2"     Color="#3b4252"/>
@@ -25,41 +33,46 @@
         <FluentTheme/>
 
         <!-- ── Window background ──────────────────────────────────────────── -->
+        <!-- ── Compact ecosystem look (2.0.0), same as FITS Calibrator 3.x, TransitLab 3.0.0,
+             VariLab 2.0.0 and FluxLab 3.0.0: Segoe UI, tighter and flatter controls, quieter toolbar
+             buttons, single-spaced logs. Body text is 14 and nothing drops below 12.5. The User
+             Guide and Revision History set their own large text (20) locally. -->
         <Style Selector="Window">
             <Setter Property="Background" Value="{StaticResource BrushBg}"/>
-            <Setter Property="FontFamily" Value="Arial"/>
+            <Setter Property="FontFamily" Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"   Value="14"/>
         </Style>
 
         <!-- ── TextBlock classes ──────────────────────────────────────────── -->
         <Style Selector="TextBlock">
             <Setter Property="Foreground" Value="{StaticResource BrushFg}"/>
-            <Setter Property="FontFamily" Value="Arial"/>
-            <Setter Property="FontSize"   Value="20"/>
+            <Setter Property="FontFamily" Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"   Value="14"/>
         </Style>
         <Style Selector="TextBlock.title">
-            <Setter Property="FontSize"   Value="26"/>
-            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize"   Value="19"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
         <Style Selector="TextBlock.h2">
-            <Setter Property="FontSize"   Value="20"/>
-            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize"   Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{StaticResource BrushAccent}"/>
         </Style>
         <Style Selector="TextBlock.hint">
-            <Setter Property="FontSize"   Value="17"/>
+            <Setter Property="FontSize"   Value="12.5"/>
             <Setter Property="FontStyle"  Value="Italic"/>
             <Setter Property="Foreground" Value="{StaticResource BrushHint}"/>
         </Style>
         <Style Selector="TextBlock.warn">
-            <Setter Property="FontSize"   Value="17"/>
+            <Setter Property="FontSize"   Value="12.5"/>
             <Setter Property="Foreground" Value="{StaticResource BrushWarn}"/>
         </Style>
         <Style Selector="TextBlock.ok">
-            <Setter Property="FontSize"   Value="17"/>
+            <Setter Property="FontSize"   Value="12.5"/>
             <Setter Property="Foreground" Value="{StaticResource BrushOk}"/>
         </Style>
         <Style Selector="TextBlock.err">
-            <Setter Property="FontSize"   Value="17"/>
+            <Setter Property="FontSize"   Value="12.5"/>
             <Setter Property="Foreground" Value="{StaticResource BrushErr}"/>
         </Style>
         <Style Selector="TextBlock.hint.err">
@@ -83,45 +96,94 @@
 
         <!-- ── Input controls ─────────────────────────────────────────────── -->
         <Style Selector="TextBox">
-            <Setter Property="FontFamily" Value="Arial"/>
-            <Setter Property="FontSize"   Value="20"/>
+            <Setter Property="FontFamily" Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"   Value="13.5"/>
+            <Setter Property="MinHeight"    Value="26"/>
+            <Setter Property="Padding"      Value="6,3"/>
+            <Setter Property="CornerRadius" Value="2"/>
         </Style>
         <Style Selector="ComboBox">
-            <Setter Property="FontFamily" Value="Arial"/>
-            <Setter Property="FontSize"   Value="20"/>
+            <Setter Property="FontFamily" Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"   Value="13.5"/>
+            <Setter Property="MinHeight"    Value="26"/>
+            <Setter Property="Padding"      Value="6,3"/>
+            <Setter Property="CornerRadius" Value="2"/>
         </Style>
         <Style Selector="NumericUpDown">
-            <Setter Property="FontFamily" Value="Arial"/>
-            <Setter Property="FontSize"   Value="20"/>
+            <Setter Property="FontFamily" Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"   Value="13.5"/>
+            <Setter Property="MinHeight"    Value="26"/>
+            <Setter Property="Padding"      Value="6,3"/>
+            <Setter Property="CornerRadius" Value="2"/>
         </Style>
         <Style Selector="CheckBox">
-            <Setter Property="FontFamily" Value="Arial"/>
-            <Setter Property="FontSize"   Value="20"/>
+            <Setter Property="FontFamily" Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"   Value="14"/>
+            <Setter Property="MinHeight"  Value="24"/>
+        </Style>
+        <Style Selector="ProgressBar">
+            <Setter Property="Background"   Value="{StaticResource BrushField}"/>
+            <Setter Property="CornerRadius" Value="2"/>
+        </Style>
+        <!-- Plain buttons (Find Next, Close, Load Previous Log ...): same size as toolbar buttons. -->
+        <Style Selector="Button">
+            <Setter Property="FontFamily" Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"   Value="13"/>
+            <Setter Property="MinHeight"  Value="26"/>
+            <Setter Property="Padding"    Value="10,3"/>
+            <Setter Property="CornerRadius" Value="2"/>
+            <Setter Property="Background"  Value="{StaticResource BrushField}"/>
+            <Setter Property="Foreground"  Value="{StaticResource BrushFg}"/>
+            <Setter Property="BorderBrush" Value="#5b657a"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="Button:pointerover /template/ ContentPresenter">
+            <Setter Property="Background"  Value="{StaticResource BrushSep}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushBtnHov}"/>
+            <Setter Property="Foreground"  Value="{StaticResource BrushFg}"/>
         </Style>
 
         <!-- ── Toolbar buttons ────────────────────────────────────────────── -->
+        <!-- Quiet grey toolbar buttons; only the main action (Button.primary) is in colour. -->
         <Style Selector="Button.toolbar">
-            <Setter Property="Background"  Value="{StaticResource BrushBtn}"/>
+            <Setter Property="Background"  Value="{StaticResource BrushField}"/>
             <Setter Property="Foreground"  Value="{StaticResource BrushFg}"/>
-            <Setter Property="FontFamily"  Value="Arial"/>
-            <Setter Property="FontSize"    Value="18"/>
-            <Setter Property="FontWeight"  Value="Bold"/>
-            <Setter Property="Padding"     Value="12,6"/>
-            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="BorderBrush" Value="#5b657a"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontFamily"  Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"    Value="13"/>
+            <Setter Property="FontWeight"  Value="Normal"/>
+            <Setter Property="Padding"     Value="10,3"/>
+            <Setter Property="MinHeight"   Value="26"/>
+            <Setter Property="CornerRadius" Value="2"/>
         </Style>
         <Style Selector="Button.toolbar:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource BrushBtnHov}"/>
+            <Setter Property="Background" Value="{StaticResource BrushSep}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushBtnHov}"/>
+        </Style>
+        <!-- Toggle buttons styled as toolbar buttons (Diagnostics: Pause). -->
+        <Style Selector="ToggleButton.toolbar">
+            <Setter Property="Background"  Value="{StaticResource BrushField}"/>
+            <Setter Property="Foreground"  Value="{StaticResource BrushFg}"/>
+            <Setter Property="BorderBrush" Value="#5b657a"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontFamily"  Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"    Value="13"/>
+            <Setter Property="Padding"     Value="10,3"/>
+            <Setter Property="MinHeight"   Value="26"/>
+            <Setter Property="CornerRadius" Value="2"/>
         </Style>
 
         <!-- ── Primary action button ──────────────────────────────────────── -->
         <Style Selector="Button.primary">
             <Setter Property="Background"  Value="{StaticResource BrushAccent}"/>
             <Setter Property="Foreground"  Value="{StaticResource BrushBg}"/>
-            <Setter Property="FontFamily"  Value="Arial"/>
-            <Setter Property="FontSize"    Value="18"/>
-            <Setter Property="FontWeight"  Value="Bold"/>
-            <Setter Property="Padding"     Value="14,6"/>
-            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="FontFamily"  Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"    Value="13"/>
+            <Setter Property="FontWeight"  Value="SemiBold"/>
+            <Setter Property="Padding"     Value="12,3"/>
+            <Setter Property="MinHeight"   Value="26"/>
+            <Setter Property="CornerRadius" Value="2"/>
         </Style>
         <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
             <Setter Property="Background" Value="{StaticResource BrushBtnHov}"/>
@@ -135,6 +197,7 @@
 
         <!-- ── Hyperlink-style buttons (User Guide table of contents) ────────── -->
         <Style Selector="Button.link">
+            <Setter Property="MinHeight" Value="0"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Foreground" Value="{StaticResource BrushAccent}"/>
@@ -156,12 +219,15 @@
         <Style Selector="Button.fab">
             <Setter Property="Background" Value="{StaticResource BrushBtn}"/>
             <Setter Property="Foreground" Value="{StaticResource BrushFg}"/>
-            <Setter Property="FontSize" Value="22"/>
+            <Setter Property="FontSize" Value="17"/>
             <Setter Property="FontWeight" Value="Bold"/>
-            <Setter Property="CornerRadius" Value="24"/>
-            <Setter Property="Width" Value="48"/>
-            <Setter Property="Height" Value="48"/>
+            <Setter Property="CornerRadius" Value="19"/>
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="Height" Value="38"/>
             <Setter Property="Padding" Value="0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
         <Style Selector="Button.fab:pointerover /template/ ContentPresenter">
             <Setter Property="Background" Value="{StaticResource BrushBtnHov}"/>
@@ -177,16 +243,22 @@
 
         <!-- ── Menu bar ───────────────────────────────────────────────────── -->
         <Style Selector="MenuItem">
-            <Setter Property="FontFamily" Value="Arial"/>
-            <Setter Property="FontSize"   Value="18"/>
+            <Setter Property="FontFamily" Value="Segoe UI,Helvetica Neue,Arial"/>
+            <Setter Property="FontSize"   Value="13.5"/>
+        </Style>
+
+        <!-- ── Lists (Diagnostics log): single-spaced rows ─────────────────── -->
+        <Style Selector="ListBoxItem">
+            <Setter Property="Padding"   Value="6,1"/>
+            <Setter Property="MinHeight" Value="0"/>
         </Style>
 
         <!-- ── Result cards (live Results panel) ──────────────────────────── -->
         <Style Selector="Border.card">
             <Setter Property="Background"     Value="{StaticResource BrushBg2}"/>
-            <Setter Property="CornerRadius"   Value="6"/>
-            <Setter Property="Padding"        Value="14,10"/>
-            <Setter Property="Margin"         Value="0,0,0,8"/>
+            <Setter Property="CornerRadius"   Value="3"/>
+            <Setter Property="Padding"        Value="12,8"/>
+            <Setter Property="Margin"         Value="0,0,0,6"/>
             <Setter Property="BorderBrush"    Value="{StaticResource BrushSep}"/>
             <Setter Property="BorderThickness" Value="1"/>
         </Style>

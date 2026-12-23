@@ -41,9 +41,9 @@
         </Menu>
 
         <!-- ── Header banner: logo + title, bigger than just the window/taskbar icon ── -->
-        <Border DockPanel.Dock="Top" Padding="16,10,16,10">
-            <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-                <Image Source="avares://StarFix/Assets/StarFix_logo.png" Width="104" Height="104"/>
+        <Border DockPanel.Dock="Top" Padding="12,6,12,6">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Image Source="avares://StarFix/Assets/StarFix_logo.png" Width="56" Height="56"/>
                 <StackPanel VerticalAlignment="Center" Spacing="0">
                     <TextBlock Classes="title" Text="StarFix"/>
                     <TextBlock Classes="hint" Text="Plate solving via Gaia DR3 + astroalign"/>

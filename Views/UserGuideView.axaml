@@ -2,6 +2,31 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="StarFix.Views.UserGuideView">
 
+    <!-- Keeps the large reading text (20) under the compact 2.0.0 look, as FluxLab 3.0.0 does. -->
+    <UserControl.Styles>
+        <Style Selector="TextBlock">
+            <Setter Property="FontFamily" Value="Arial"/>
+            <Setter Property="FontSize"   Value="20"/>
+        </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize"   Value="26"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+        </Style>
+        <Style Selector="TextBlock.h2">
+            <Setter Property="FontSize"   Value="20"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize"   Value="17"/>
+        </Style>
+        <Style Selector="TextBox#SearchBox">
+            <Setter Property="FontSize"   Value="16"/>
+        </Style>
+        <Style Selector="Button">
+            <Setter Property="FontSize"   Value="16"/>
+        </Style>
+    </UserControl.Styles>
+
     <Grid>
         <DockPanel>
 

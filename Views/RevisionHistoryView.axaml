@@ -2,10 +2,37 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="StarFix.Views.RevisionHistoryView">
 
-    <ScrollViewer Padding="24,20">
-        <StackPanel Spacing="6">
+    <!-- Keeps the large reading text (20) under the compact 2.0.0 look, as FluxLab 3.0.0 does. -->
+    <UserControl.Styles>
+        <Style Selector="TextBlock">
+            <Setter Property="FontFamily" Value="Arial"/>
+            <Setter Property="FontSize"   Value="20"/>
+        </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize"   Value="26"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+        </Style>
+        <Style Selector="TextBlock.h2">
+            <Setter Property="FontSize"   Value="20"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize"   Value="17"/>
+        </Style>
+        <Style Selector="TextBox#SearchBox">
+            <Setter Property="FontSize"   Value="16"/>
+        </Style>
+        <Style Selector="Button">
+            <Setter Property="FontSize"   Value="16"/>
+        </Style>
+    </UserControl.Styles>
 
-            <TextBlock Classes="h2" Text="v1.2.0  —  2026-10-03"/>
+    <ScrollViewer>
+        <StackPanel Spacing="6" Margin="24,20">
+
+            <TextBlock Classes="h2" Text="v2.0.0  —  2026-12-23"/>
+            <TextBlock TextWrapping="Wrap" Text="• New look: a more compact, professional layout, matching FITS Calibrator, TransitLab, VariLab and FluxLab. A cleaner font (Segoe UI), slimmer fields and buttons, quieter grey toolbar buttons with only the main actions in colour, a smaller header banner, tighter spacing and single-spaced logs. Body text stays at 14 and nothing is smaller than 12.5; the User Guide, Revision History and About window keep their large text. Colours and the layout are unchanged."/>
+            <TextBlock TextWrapping="Wrap" Text="• Fixed: Revision History text ran off the right edge of its window instead of wrapping."/>
             <TextBlock TextWrapping="Wrap" Text="• New: Batch Solve now solves several files at once instead of one at a time, which is noticeably faster on large batches. A new Max workers setting (Settings → Batch performance) sets the total CPU budget — leave it on Auto, lower it for very large frames or a low-memory machine, or raise it to use more cores. Single-file solves are unchanged."/>
             <TextBlock TextWrapping="Wrap" Text="• New: drag and drop — drop a FITS file onto the main window to load it for solving, or drop files and folders onto the Batch Solve window to add them to the list."/>
             <TextBlock TextWrapping="Wrap" Text="• New: the Batch Solve progress log now marks each file with a green check for a successful solve and a red ✗ for a failure, so you can see at a glance how a run went."/>
