@@ -13,7 +13,7 @@
         <StackPanel DockPanel.Dock="Top" Spacing="10">
             <TextBlock Classes="h2" Text="Batch Solve"/>
             <TextBlock Classes="hint" TextWrapping="Wrap"
-                       Text="Solves every file below, one at a time. Uses the exact same solver as single-file Solve — nothing here changes how an individual file is processed."/>
+                       Text="Solves every file below, several at a time. Uses the exact same solver as single-file Solve — nothing here changes how an individual file is processed."/>
 
             <Grid ColumnDefinitions="Auto,*" Margin="0,4,0,0">
                 <TextBlock Grid.Column="0" Text="Search radius (deg):" VerticalAlignment="Center" Margin="0,0,10,0"/>

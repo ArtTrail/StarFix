@@ -101,6 +101,39 @@ public partial class MainWindow : Window
         win.Show(this);
     }
 
+    /// <summary>Help → Save User Guide as PDF: copies the PDF shipped next to the app
+    /// (docs/StarFix_User_Guide.pdf, built from Views/UserGuideView.axaml by
+    /// tools/build_userguide_pdf.py) to where the user chooses, then opens it.</summary>
+    private async void OnUserGuidePdfClick(object? sender, RoutedEventArgs e)
+    {
+        var src = System.IO.Path.Combine(AppContext.BaseDirectory, "docs", "StarFix_User_Guide.pdf");
+        if (!System.IO.File.Exists(src))
+        {
+            await ConfirmDialog.ShowInfoAsync(this, "User Guide PDF",
+                "The PDF User Guide is missing from this installation. Help → User Guide shows the same guide inside StarFix.");
+            return;
+        }
+        try
+        {
+            var file = await StorageProvider.SaveFilePickerLoggedAsync(new FilePickerSaveOptions
+            {
+                Title             = "Save User Guide as PDF",
+                SuggestedFileName = $"StarFix_User_Guide_{AppVersion.Version}.pdf",
+                DefaultExtension  = "pdf",
+                FileTypeChoices   = new List<FilePickerFileType> { new("PDF files") { Patterns = new[] { "*.pdf" } } },
+            });
+            var dest = file?.TryGetLocalPath();
+            if (string.IsNullOrEmpty(dest)) return;
+            System.IO.File.Copy(src, dest, overwrite: true);
+            SessionLogService.Write($"[Help] User Guide PDF saved to {dest}");
+            Process.Start(new ProcessStartInfo(dest) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            SessionLogService.Write($"[Help] saving the User Guide PDF failed: {ex.Message}");
+        }
+    }
+
     private void OnUserGuideClick(object? sender, RoutedEventArgs e)
     {
         var win = new Window

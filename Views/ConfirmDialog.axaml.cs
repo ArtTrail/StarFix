@@ -28,4 +28,14 @@ public partial class ConfirmDialog : Window
         dlg.ContinueButton.Content = continueText;
         return dlg.ShowDialog<bool>(owner);
     }
+
+    /// <summary>Message-only variant: a single OK button.</summary>
+    public static Task ShowInfoAsync(Window owner, string title, string message)
+    {
+        var dlg = new ConfirmDialog { Title = title };
+        dlg.MessageText.Text = message;
+        dlg.CancelButton.IsVisible = false;
+        dlg.ContinueButton.Content = "OK";
+        return dlg.ShowDialog<bool>(owner);
+    }
 }

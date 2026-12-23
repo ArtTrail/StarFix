@@ -29,6 +29,7 @@
          locates its bundled PsfEngine and TransitLab locates its own bundled resources. -->
     <None Include="PySolver\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="docs\StarFix_User_Guide.pdf" Link="docs\StarFix_User_Guide.pdf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
