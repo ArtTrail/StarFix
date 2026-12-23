@@ -51,14 +51,14 @@ public partial class BatchSolveWindow : Window
         Dispatcher.UIThread.Post(() => LogScrollViewer.ScrollToEnd());
     }
 
-    private async Task<string?> BrowseFolderAsync()
+    private async Task<System.Collections.Generic.IReadOnlyList<string>> BrowseFolderAsync()
     {
         var results = await StorageProvider.OpenFolderPickerLoggedAsync(new FolderPickerOpenOptions
         {
-            Title = "Select a folder of FITS files",
-            AllowMultiple = false,
+            Title = "Select folders of FITS files",
+            AllowMultiple = true,
         });
-        return results.Count > 0 ? results[0].Path.LocalPath : null;
+        return results.Select(r => r.Path.LocalPath).ToList();
     }
 
     private Task<bool> ConfirmAlreadySolvedAsync(int alreadySolvedCount, int totalCount) =>

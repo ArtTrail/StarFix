@@ -24,9 +24,12 @@
             <TextBlock Classes="h2" Text="Files" Margin="0,8,0,0"/>
             <StackPanel Orientation="Horizontal" Spacing="10">
                 <Button Classes="toolbar" Content="Add folder" Command="{Binding BrowseFolderCommand}"/>
+                <Button Classes="toolbar" Content="Clear list" Command="{Binding ClearListCommand}"/>
+                <CheckBox Content="Include subfolders" IsChecked="{Binding IncludeSubfolders}"
+                          AutomationProperties.Name="Include subfolders" VerticalAlignment="Center"/>
             </StackPanel>
             <TextBlock Classes="hint" TextWrapping="Wrap"
-                       Text="Add folder pulls in every .fits/.fit/.fts file from a folder. You can also drag files or folders onto this window. The list below is still editable by hand."/>
+                       Text="Add folder adds every .fits/.fit/.fts/.fz file from the folders you pick (Ctrl-click to pick several) to the list, without removing what is already there. With Include subfolders ticked, picking a target's LIGHT folder brings in all its filter folders at once. You can also drag files or folders onto this window. The list below is still editable by hand."/>
 
             <TextBox Text="{Binding FilePathsText}" AutomationProperties.Name="Files to solve" AcceptsReturn="True" Height="140"
                      Watermark="One FITS file path per line"/>

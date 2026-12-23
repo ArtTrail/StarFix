@@ -27,4 +27,8 @@ public class AppConfig
     // 0 = auto (min(logical cores, 8)). Lower it on a low-RAM machine or for very large frames
     // (each in-flight file loads its own catalog pixels + image into memory).
     public int MaxWorkers { get; set; } = 0;
+
+    // Batch Solve: Add folder / dropped folders also take FITS files from every subfolder
+    // (so picking a target's LIGHT folder adds all its filter folders at once).
+    public bool BatchIncludeSubfolders { get; set; } = true;
 }

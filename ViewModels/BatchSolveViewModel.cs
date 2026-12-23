@@ -49,6 +49,7 @@ public partial class BatchSolveViewModel : ViewModelBase
     {
         _cfg = cfg;
         RadiusDeg = cfg.DefaultSearchRadiusDeg;
+        IncludeSubfolders = cfg.BatchIncludeSubfolders;
     }
 
     /// <summary>Set by MainWindowViewModel; called with the outcome of every completed solve.</summary>
@@ -63,12 +64,23 @@ public partial class BatchSolveViewModel : ViewModelBase
     [ObservableProperty] private bool _isRunning;
     [ObservableProperty] private string _status = "Not run yet.";
 
+    /// <summary>Add folder and dropped folders also take files from every subfolder. Saved.</summary>
+    [ObservableProperty] private bool _includeSubfolders;
+
+    partial void OnIncludeSubfoldersChanged(bool value)
+    {
+        if (_cfg.BatchIncludeSubfolders == value) return;
+        _cfg.BatchIncludeSubfolders = value;
+        ConfigService.Save(_cfg);
+    }
+
     /// <summary>Issue #9: one coloured entry per progress line (green ✓ / red ✗).</summary>
     public ObservableCollection<BatchLogLine> LogLines { get; } = new();
 
     private CancellationTokenSource? _cts;
 
-    public Func<Task<string?>>? FolderPickerFunc { get; set; }
+    /// <summary>Returns the folders picked (several allowed), or an empty list if cancelled.</summary>
+    public Func<Task<IReadOnlyList<string>>>? FolderPickerFunc { get; set; }
     public Func<Task<string?>>? FilePickerFunc { get; set; }
 
     private static readonly string[] FitsExtensions = [".fits", ".fit", ".fts", ".fz"];
@@ -77,23 +89,37 @@ public partial class BatchSolveViewModel : ViewModelBase
     private static readonly System.Text.RegularExpressions.Regex SolvedCopyPattern =
         new(@"_solved_\d+\.(fits|fit|fts|fz)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-    /// <summary>Issue #10: adds dropped (or otherwise supplied) paths to the file list. Folders
-    /// are expanded to their FITS files; individual FITS files are added directly. StarFix's own
-    /// "_solved_N" output copies are excluded, and the merge is de-duplicated (case-insensitive)
-    /// against whatever is already listed, preserving order.</summary>
+    /// <summary>Adds folders and/or FITS files to the list (Add folder, drag and drop).
+    /// Folders are expanded to their FITS files — including every subfolder when Include
+    /// subfolders is ticked, so one pick of a target's LIGHT folder brings in all its filter
+    /// folders. Files are appended to what is already listed, never replacing it; duplicates
+    /// (case-insensitive) and StarFix's own "_solved_N" output copies are left out, and the
+    /// order is kept (each folder's files sorted by path). Already-solved source files are
+    /// still listed: Start checks the whole list and asks whether to re-solve them.</summary>
     public void AddPaths(IEnumerable<string> paths)
     {
+        var search = IncludeSubfolders ? System.IO.SearchOption.AllDirectories : System.IO.SearchOption.TopDirectoryOnly;
         var collected = new System.Collections.Generic.List<string>();
+        int folders = 0;
         foreach (var p in paths)
         {
             if (System.IO.Directory.Exists(p))
             {
-                collected.AddRange(FitsExtensions
-                    .SelectMany(ext => System.IO.Directory.GetFiles(p, "*" + ext))
-                    .OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
+                folders++;
+                try
+                {
+                    // Enumerate everything and filter by extension, rather than one pattern
+                    // per extension: Windows matches "*.fit" against ".fits" too.
+                    collected.AddRange(System.IO.Directory.EnumerateFiles(p, "*", search)
+                        .Where(IsFitsFile)
+                        .OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
+                }
+                catch (Exception ex)
+                {
+                    SessionLogService.Write($"[Batch] Could not read folder {p}: {ex.Message}");
+                }
             }
-            else if (System.IO.File.Exists(p) &&
-                     FitsExtensions.Contains(System.IO.Path.GetExtension(p).ToLowerInvariant()))
+            else if (System.IO.File.Exists(p) && IsFitsFile(p))
             {
                 collected.Add(p);
             }
@@ -114,58 +140,44 @@ public partial class BatchSolveViewModel : ViewModelBase
         }
 
         FilePathsText = string.Join(Environment.NewLine, existing);
+        var from = folders > 0 ? $" from {folders} folder(s)" : "";
         if (added > 0)
         {
             var alreadySolvedCount = existing.Count(AlreadySolvedService.IsAlreadySolved);
-            Status = alreadySolvedCount > 0
-                ? $"Added {added} file(s) — {alreadySolvedCount} of {existing.Count} already appear solved."
-                : $"Added {added} file(s) — {existing.Count} total.";
+            Status = $"Added {added} file(s){from} — {existing.Count} in the list" +
+                     (alreadySolvedCount > 0 ? $", {alreadySolvedCount} already appear solved." : ".");
         }
         else
         {
-            Status = "No new FITS files were added.";
+            Status = $"No new FITS files were added{from} — {existing.Count} in the list.";
         }
     }
+
+    private static bool IsFitsFile(string path) =>
+        FitsExtensions.Contains(System.IO.Path.GetExtension(path).ToLowerInvariant());
 
     /// <summary>Set by BatchSolveWindow to show the Cancel/Continue popup. Args are
     /// (already-solved count, total count); returns true to proceed with the batch as listed
     /// (re-solving the already-solved files too), false to cancel and not run anything.</summary>
     public Func<int, int, Task<bool>>? ConfirmAlreadySolvedFunc { get; set; }
 
+    /// <summary>Add folder: one or more folders (the picker allows several), appended to the
+    /// list through AddPaths.</summary>
     [RelayCommand]
     private async Task BrowseFolder()
     {
         if (FolderPickerFunc is null) return;
-        var dir = await FolderPickerFunc();
-        if (string.IsNullOrEmpty(dir)) return;
+        var dirs = await FolderPickerFunc();
+        if (dirs is null || dirs.Count == 0) return;
+        AddPaths(dirs);
+    }
 
-        // Exclude StarFix's own previous "new file" mode OUTPUT copies (e.g.
-        // "target_solved_1.fits") — these are results, not sources to solve. Without this,
-        // re-running "Add folder" against a folder that already has earlier solved copies in
-        // it re-ingests and re-solves them, compounding the suffix into
-        // "target_solved_1_solved_1.fits" and so on, confirmed happening in real batch output.
-        //
-        // Already-solved SOURCE files are deliberately still included here (not silently
-        // filtered) — Start's own already-solved check is the one place that warns about
-        // them, and it can only do that if the list actually contains them. Silently emptying
-        // the list here (a folder that's entirely already solved) meant Start's "Add at least
-        // one file first" fired before its already-solved popup ever got a chance to.
-        var alreadySolvedPattern = new System.Text.RegularExpressions.Regex(
-            @"_solved_\d+\.(fits|fit|fts|fz)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-        var files = System.IO.Directory.GetFiles(dir, "*.fits")
-            .Concat(System.IO.Directory.GetFiles(dir, "*.fit"))
-            .Concat(System.IO.Directory.GetFiles(dir, "*.fts"))
-            .Concat(System.IO.Directory.GetFiles(dir, "*.fz"))
-            .Where(f => !alreadySolvedPattern.IsMatch(System.IO.Path.GetFileName(f)))
-            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        FilePathsText = string.Join(Environment.NewLine, files);
-
-        var alreadySolvedCount = files.Count(AlreadySolvedService.IsAlreadySolved);
-        Status = alreadySolvedCount > 0
-            ? $"Added {files.Count} file(s) from {dir} — {alreadySolvedCount} already appear solved."
-            : $"Added {files.Count} file(s) from {dir}.";
+    /// <summary>Empties the file list (Add folder adds to it rather than replacing it).</summary>
+    [RelayCommand(CanExecute = nameof(CanStart))]
+    private void ClearList()
+    {
+        FilePathsText = "";
+        Status = "List cleared.";
     }
 
     private bool CanStart() => !IsRunning;
@@ -265,7 +277,11 @@ public partial class BatchSolveViewModel : ViewModelBase
     [RelayCommand]
     private void Cancel() => _cts?.Cancel();
 
-    partial void OnIsRunningChanged(bool value) => StartCommand.NotifyCanExecuteChanged();
+    partial void OnIsRunningChanged(bool value)
+    {
+        StartCommand.NotifyCanExecuteChanged();
+        ClearListCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>Classifies a BatchSolveService progress line by the status glyph it already
     /// carries (✓ solved, ✗ failed, ⚠ header warning) so the view can colour it. Kept as

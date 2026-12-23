@@ -190,7 +190,7 @@ public static class SelfTest
     public static async Task RunBrowseFolderSkip(string dir)
     {
         var vm = new BatchSolveViewModel(new AppConfig());
-        vm.FolderPickerFunc = () => Task.FromResult<string?>(dir);
+        vm.FolderPickerFunc = () => Task.FromResult<System.Collections.Generic.IReadOnlyList<string>>(new[] { dir });
         await vm.BrowseFolderCommand.ExecuteAsync(null);
         Console.WriteLine($"Status: {vm.Status}");
         Console.WriteLine("Files listed:");
