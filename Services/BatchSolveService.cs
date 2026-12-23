@@ -69,7 +69,44 @@ public static class BatchSolveService
         int solved = 0, failed = 0, completed = 0;
         double rmsSum = 0;
         var accLock = new object();
-        int nextIndex = -1; // Interlocked.Increment → first worker gets 0.
+        // Each session works through its own run of CONSECUTIVE files, so the previous file it
+        // solved is usually the frame just before — the solver's seeded shortcut starts from
+        // that previous solution. Handing files out in turn (session k got k, k+n, k+2n...)
+        // made each session's "previous" frame n frames back: on 3-minute M 15 subs that is
+        // 12+ minutes of drift, and the shortcut fell back to a full solve on most frames
+        // (measured 2026-12-22: 5 of 24 seeded with 4 sessions). A session that finishes its
+        // run takes the back half of the largest run still left, so none sits idle.
+        var runs = new List<(int Next, int End)>();
+        for (int s = 0; s < sessionCount; s++)
+            runs.Add((pending.Count * s / sessionCount, pending.Count * (s + 1) / sessionCount));
+        var runLock = new object();
+
+        int TakeNext(int sessionIndex)
+        {
+            lock (runLock)
+            {
+                var (next, end) = runs[sessionIndex];
+                if (next < end)
+                {
+                    runs[sessionIndex] = (next + 1, end);
+                    return next;
+                }
+                // Own run finished: split the largest remaining run, keeping its front for its
+                // owner and taking the back half (needs at least 2 files left to be worth it).
+                int victim = -1, most = 1;
+                for (int v = 0; v < runs.Count; v++)
+                {
+                    int left = runs[v].End - runs[v].Next;
+                    if (left > most) { most = left; victim = v; }
+                }
+                if (victim < 0) return -1;
+                var (vNext, vEnd) = runs[victim];
+                int mid = vNext + (vEnd - vNext + 1) / 2;
+                runs[victim] = (vNext, mid);
+                runs[sessionIndex] = (mid + 1, vEnd);
+                return mid;
+            }
+        }
 
         var sessions = new List<BatchSolverSession>();
         try
@@ -81,19 +118,19 @@ public static class BatchSolveService
                 sessions.Add(session);
             }
 
-            // Each session pulls the next file off the shared index until the list is exhausted.
+            // Each session takes files from its own run (TakeNext) until none are left anywhere.
             // The real solving runs in the Python subprocesses (truly parallel); the C# side just
             // awaits each process's JSON reply. All await continuations marshal back to the UI
             // sync-context captured by the caller, so onResult (which mutates the results
             // ObservableCollection) and the accounting below stay single-threaded in practice —
             // the lock/Interlocked are belt-and-suspenders in case that ever changes.
-            async Task RunSession(BatchSolverSession session)
+            async Task RunSession(BatchSolverSession session, int sessionIndex)
             {
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();
-                    int i = Interlocked.Increment(ref nextIndex);
-                    if (i >= pending.Count) return;
+                    int i = TakeNext(sessionIndex);
+                    if (i < 0) return;
 
                     var path = pending[i];
                     var name = Path.GetFileName(path);
@@ -134,7 +171,7 @@ public static class BatchSolveService
 
             // A shared cancellation token means a Cancel fires every active session's own
             // kill-the-process registration at once, so all in-flight solves abort promptly.
-            await Task.WhenAll(sessions.Select(RunSession));
+            await Task.WhenAll(sessions.Select((session, index) => RunSession(session, index)));
         }
         finally
         {

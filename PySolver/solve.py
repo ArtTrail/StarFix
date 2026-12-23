@@ -476,6 +476,51 @@ def refine_wcs(initial_wcs, all_world: SkyCoord, detected_xy: np.ndarray,
     return current_wcs, keep_cat, keep_det
 
 
+def _estimate_seed_offset(seed_wcs, all_world, detected_xy, naxis1, naxis2,
+                          max_shift_px=100.0, bin_px=4.0, n_bright=300, min_votes=6):
+    """Finds how far the stars have moved since the previous frame in the batch (tracking drift,
+    dithering), so the seed can be shifted before refine_wcs's tight 8px pairing. Measured
+    2026-12-22 on 28 M 15 frames (3-minute subs, C11): the field center moves a median 6.8px
+    between consecutive frames (max 28px) and 18.8px four frames apart (max 41px), so without
+    this the seed was rejected on most frames and every one paid a full solve.
+
+    Method: project the brightest catalog stars through the seed WCS, take every pairwise
+    offset (detected - projected) within +/- max_shift_px, and find the densest bin — the
+    common shift that the true matches all share, while random pairs spread out. Returns
+    (dx, dy) in pixels, or None if no bin stands out (too few votes or not clearly above the
+    rest), in which case the caller uses the unshifted seed.
+    """
+    px, py = seed_wcs.world_to_pixel(all_world)
+    margin = max_shift_px
+    inside = np.where((px > -margin) & (px < naxis1 + margin) &
+                      (py > -margin) & (py < naxis2 + margin))[0][:n_bright]
+    det = detected_xy[:n_bright]
+    if len(inside) < min_votes or len(det) < min_votes:
+        return None
+    cat = np.column_stack([px[inside], py[inside]])
+    d = det[:, None, :] - cat[None, :, :]            # (n_det, n_cat, 2)
+    d = d.reshape(-1, 2)
+    d = d[(np.abs(d[:, 0]) <= max_shift_px) & (np.abs(d[:, 1]) <= max_shift_px)]
+    if len(d) < min_votes:
+        return None
+    nb = int(np.ceil(2 * max_shift_px / bin_px))
+    hist, xe, ye = np.histogram2d(d[:, 0], d[:, 1], bins=nb,
+                                  range=[[-max_shift_px, max_shift_px], [-max_shift_px, max_shift_px]])
+    # Sum each bin with its neighbours so a shift falling on a bin edge isn't split in two.
+    padded = np.pad(hist, 1)
+    smooth = sum(padded[1 + i:1 + i + nb, 1 + j:1 + j + nb] for i in (-1, 0, 1) for j in (-1, 0, 1))
+    i, j = np.unravel_index(np.argmax(smooth), smooth.shape)
+    peak = smooth[i, j]
+    background = np.median(smooth) + 3.0 * np.std(smooth)
+    if peak < min_votes or peak < background:
+        return None
+    cx, cy = (xe[i] + xe[i + 1]) / 2.0, (ye[j] + ye[j + 1]) / 2.0
+    near = d[(np.abs(d[:, 0] - cx) <= 1.5 * bin_px) & (np.abs(d[:, 1] - cy) <= 1.5 * bin_px)]
+    if len(near) < min_votes:
+        return None
+    return float(np.median(near[:, 0])), float(np.median(near[:, 1]))
+
+
 def try_header_seeded_wcs(ra_hint, dec_hint, naxis1, naxis2, pixel_scale_arcsec,
                            rotation_hint_deg, parity_hint, all_world, detected_xy,
                            min_matches=8, max_rms_px=5.0,
@@ -521,6 +566,29 @@ def try_header_seeded_wcs(ra_hint, dec_hint, naxis1, naxis2, pixel_scale_arcsec,
     seed_wcs.wcs.cd = [[cd1_1, cd1_2], [cd2_1, cd2_2]]
     seed_wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
 
+    # Shift the seed by the measured drift since the previous frame (see
+    # _estimate_seed_offset). If the shifted seed doesn't refine to a good match set, the
+    # unshifted seed is tried too, exactly as before this step existed.
+    seeds = []
+    offset = _estimate_seed_offset(seed_wcs, all_world, detected_xy, naxis1, naxis2)
+    if offset is not None and np.hypot(*offset) > 1.0:
+        shifted = seed_wcs.deepcopy()
+        shifted.wcs.crpix = [seed_wcs.wcs.crpix[0] + offset[0], seed_wcs.wcs.crpix[1] + offset[1]]
+        seeds.append(shifted)
+    seeds.append(seed_wcs)
+
+    for candidate in seeds:
+        result = _check_seed(candidate, all_world, detected_xy, pixel_scale_arcsec, rotation_hint_deg,
+                             min_matches, max_rms_px, max_rotation_change_deg, max_scale_change_frac)
+        if result is not None:
+            return result
+    return None
+
+
+def _check_seed(seed_wcs, all_world, detected_xy, pixel_scale_arcsec, rotation_hint_deg,
+                min_matches, max_rms_px, max_rotation_change_deg, max_scale_change_frac):
+    """refine_wcs from one seed, then the quality gates below. Returns
+    (wcs, keep_cat, keep_det, rms_px) or None."""
     refined_wcs, keep_cat, keep_det = refine_wcs(seed_wcs, all_world, detected_xy)
     if keep_cat is None or len(keep_cat) < min_matches:
         return None
