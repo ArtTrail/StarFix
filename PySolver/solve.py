@@ -469,8 +469,9 @@ def refine_wcs(initial_wcs, all_world: SkyCoord, detected_xy: np.ndarray,
             break
         prev_match_count = len(keep_cat)
 
-        px_fit = detected_xy[keep_det, 0] + 1.0
-        py_fit = detected_xy[keep_det, 1] + 1.0
+        # 0-based, like the centroids and world_to_pixel (see the note in solve()).
+        px_fit = detected_xy[keep_det, 0]
+        py_fit = detected_xy[keep_det, 1]
         current_wcs = fit_wcs_from_points((px_fit, py_fit), all_world[keep_cat])
 
     return current_wcs, keep_cat, keep_det
@@ -616,6 +617,174 @@ def _check_seed(seed_wcs, all_world, detected_xy, pixel_scale_arcsec, rotation_h
         return None
 
     return refined_wcs, keep_cat, keep_det, rms_px
+
+
+def _build_seed_wcs(ra_deg, dec_deg, naxis1, naxis2, pixel_scale_arcsec, rotation_deg, parity):
+    """Same CD-matrix construction as try_header_seeded_wcs (see its docstring)."""
+    s = pixel_scale_arcsec / 3600.0
+    theta = np.radians(rotation_deg)
+    k = 1.0 if parity == "flipped/mirrored" else -1.0
+    w = WCS(naxis=2)
+    w.wcs.crval = [ra_deg, dec_deg]
+    w.wcs.crpix = [(naxis1 + 1) / 2.0, (naxis2 + 1) / 2.0]
+    w.wcs.cd = [[s * np.cos(theta), -k * s * np.sin(theta)], [s * np.sin(theta), k * s * np.cos(theta)]]
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    return w
+
+
+def _smoothed_peak(cut):
+    """(row, col, value) of the brightest 3x3-mean in a background-subtracted cutout. The 3x3
+    mean keeps a lone hot pixel or cosmic-ray hit (common on raw, uncalibrated frames) from
+    beating a real star, whose light covers many pixels."""
+    from scipy.ndimage import uniform_filter
+    sm = uniform_filter(cut, size=3, mode="nearest")
+    r, c = np.unravel_index(np.argmax(sm), sm.shape)
+    return int(r), int(c), float(sm[r, c])
+
+
+def _cutout(data, x, y, half):
+    """Integer-bounded cutout around (x, y) (0-based) and its origin, or None if it would
+    leave the frame."""
+    xi, yi = int(round(x)), int(round(y))
+    x0, x1, y0, y1 = xi - half, xi + half + 1, yi - half, yi + half + 1
+    if x0 < 0 or y0 < 0 or x1 > data.shape[1] or y1 > data.shape[0]:
+        return None, 0, 0
+    return data[y0:y1, x0:x1], x0, y0
+
+
+def try_tracked_wcs(data, ra_deg, dec_deg, pixel_scale_arcsec, rotation_deg, parity, all_world,
+                    fwhm_px, n_stars=500, search_half_px=50, min_matches=8, max_rms_px=5.0,
+                    max_rotation_change_deg=0.5, max_scale_change_frac=0.005):
+    """Track mode: solves a frame of the same field as the previous one WITHOUT detecting
+    every star in it. Profiled 2026-12-22 on the AstroPC (N100, 20 MP C11 frames): full-frame
+    DAOStarFinder took 4.5 s of a 5.4 s seeded solve, while the seed check itself took 0.1 s.
+
+    1. Build the seed WCS from the previous solve (center, rotation, parity, measured scale).
+    2. Coarse shift: for the brightest catalog stars inside the frame, find the brightest
+       (3x3-smoothed) spot within +/- search_half_px of where the seed puts each one, and
+       take the shift most of them agree on (2-D vote, 4 px bins). This is the drift since
+       the previous frame (tracking, dithering, a re-center within the box).
+    3. Fine: centroid each of those stars in a small box at seed + shift.
+    4. Fit with the same refine_wcs + quality gates as the seeded path (_check_seed: match
+       count, rotation and scale consistent with the previous solve, RMS), then drop pairs
+       whose residual is far above the rest and refit once.
+
+    Every centroid is a measured star matched to Gaia, so the result is checked against the
+    catalog, not copied from the previous frame — errors can't accumulate along a sequence.
+    Returns (wcs, keep_world, keep_xy, rms_px, n_measured) or None (caller falls back to the
+    seeded solve, then the full ladder): e.g. after a meridian flip (rotation 180 deg off),
+    clouds, a slew to another target, or too few stars.
+    """
+    ny, nx = data.shape
+    seed = _build_seed_wcs(ra_deg, dec_deg, nx, ny, pixel_scale_arcsec, rotation_deg, parity)
+    px, py = seed.world_to_pixel(all_world)
+    edge = search_half_px + 2
+    inside = np.where((px > edge) & (px < nx - 1 - edge) & (py > edge) & (py < ny - 1 - edge))[0]
+    # 500, not fewer: fitting only the brightest ~50 (often saturated, or red giants in a
+    # cluster) gave scales 0.1% off a full solve on M 15 (3-5 px at the corners); 300-500
+    # stars brought it within ~1 px, at ~0.3 s per 20 MP frame on the ROG (measured 2026-12-22).
+    chosen = inside[:n_stars]  # catalog is sorted brightest first
+    if len(chosen) < min_matches:
+        return None
+
+    # 2. coarse shift — voted by the brightest stars only: a faint star's +/-50 px box often
+    # holds a brighter neighbour (on MObs at 5"/px the box is 8' wide), whose peak then
+    # votes for a random shift.
+    offsets = []
+    for i in chosen[:60]:
+        cut, x0, y0 = _cutout(data, px[i], py[i], search_half_px)
+        if cut is None:
+            continue
+        cut = cut - np.median(cut)
+        r, c, _ = _smoothed_peak(cut)
+        offsets.append((x0 + c - px[i], y0 + r - py[i]))
+    if len(offsets) < min_matches:
+        return None
+    d = np.array(offsets)
+    bin_px = 4.0
+    nb = int(np.ceil(2 * search_half_px / bin_px)) + 1
+    lim = search_half_px + bin_px / 2
+    hist, xe, ye = np.histogram2d(d[:, 0], d[:, 1], bins=nb, range=[[-lim, lim], [-lim, lim]])
+    padded = np.pad(hist, 1)
+    smooth = sum(padded[1 + a:1 + a + nb, 1 + b:1 + b + nb] for a in (-1, 0, 1) for b in (-1, 0, 1))
+    a, b = np.unravel_index(np.argmax(smooth), smooth.shape)
+    cx, cy = (xe[a] + xe[a + 1]) / 2.0, (ye[b] + ye[b + 1]) / 2.0
+    agree = d[(np.abs(d[:, 0] - cx) <= 1.5 * bin_px) & (np.abs(d[:, 1] - cy) <= 1.5 * bin_px)]
+    # Random peaks spread over a 100x100 px box; the true shift must be clearly shared.
+    if len(agree) < max(min_matches, 0.3 * len(d)):
+        return None
+    dx, dy = float(np.median(agree[:, 0])), float(np.median(agree[:, 1]))
+
+    # 3. fine centroids
+    half = int(max(6, np.ceil(2.0 * fwhm_px)))
+    rad = max(2.0, 1.5 * fwhm_px)
+    xs, ys, world_idx = [], [], []
+    for i in chosen:
+        cut, x0, y0 = _cutout(data, px[i] + dx, py[i] + dy, half)
+        if cut is None:
+            continue
+        bg = np.median(cut)
+        noise = 1.4826 * np.median(np.abs(cut - bg))
+        sub = cut - bg
+        r, c, peak = _smoothed_peak(sub)
+        if noise <= 0 or peak < 5.0 * noise / 3.0:  # 3x3 mean of noise has std noise/3
+            continue
+        if r < 2 or c < 2 or r > sub.shape[0] - 3 or c > sub.shape[1] - 3:
+            continue
+        # Windowed centroid (SExtractor XWIN-style): Gaussian-weighted first moment,
+        # iterated from the peak. Less biased by neighbours and noise than a plain
+        # thresholded center of mass.
+        yy, xx = np.mgrid[0:sub.shape[0], 0:sub.shape[1]]
+        # Window = 0.7x the FWHM guess: tested 0.5/0.7/1.0/1.4/2.0x on M 15, GJ 3470 and raw
+        # HD 260655 frames (2026-12-22). 0.7x fit independent star positions better than the
+        # seeded path on all three; larger windows were worse, 0.5x lost sparse frames.
+        sig2 = 2.0 * (0.7 * fwhm_px / 2.3548) ** 2
+        cx_, cy_ = float(c), float(r)
+        ok = True
+        for _ in range(10):
+            g = np.exp(-((xx - cx_) ** 2 + (yy - cy_) ** 2) / sig2) * sub
+            gs = g.sum()
+            if gs <= 0:
+                ok = False
+                break
+            nx_, ny_ = float((g * xx).sum() / gs), float((g * yy).sum() / gs)
+            moved = np.hypot(nx_ - cx_, ny_ - cy_)
+            cx_, cy_ = nx_, ny_
+            if moved < 0.01:
+                break
+        if not ok or np.hypot(cx_ - c, cy_ - r) > rad:
+            continue
+        xs.append(x0 + cx_)
+        ys.append(y0 + cy_)
+        world_idx.append(i)
+    if len(xs) < min_matches:
+        return None
+    meas_xy = np.column_stack([xs, ys])
+    meas_world = all_world[np.array(world_idx)]
+
+    shifted = seed.deepcopy()
+    shifted.wcs.crpix = [seed.wcs.crpix[0] + dx, seed.wcs.crpix[1] + dy]
+    result = _check_seed(shifted, meas_world, meas_xy, pixel_scale_arcsec, rotation_deg,
+                         min_matches, max_rms_px, max_rotation_change_deg, max_scale_change_frac)
+    if result is None:
+        return None
+    wcs, keep_cat, keep_det, rms_px = result
+    # A centroid pulled by a neighbour or a cosmic ray: drop pairs far above the typical
+    # residual and refit once (same gates).
+    fx, fy = wcs.world_to_pixel(meas_world[keep_cat])
+    res = np.hypot(fx - meas_xy[keep_det, 0], fy - meas_xy[keep_det, 1])
+    good = res <= max(1.0, 3.0 * np.median(res))
+    if good.sum() < len(res) and good.sum() >= min_matches:
+        keep_cat, keep_det = keep_cat[good], keep_det[good]
+        wcs = fit_wcs_from_points((meas_xy[keep_det, 0], meas_xy[keep_det, 1]),
+                                  meas_world[keep_cat])
+        fx, fy = wcs.world_to_pixel(meas_world[keep_cat])
+        res = np.hypot(fx - meas_xy[keep_det, 0], fy - meas_xy[keep_det, 1])
+        rms_px = float(np.sqrt(np.mean(res ** 2)))
+    # The match set must cover most of what was measured, not a lucky subset.
+    if len(keep_cat) < 0.5 * len(meas_xy):
+        return None
+    return wcs, meas_world[keep_cat], meas_xy[keep_det], rms_px, len(meas_xy)
 
 
 # Issue #19: tile-compressed FITS (.fz) types StarFix reads — the same set every ArtTrail app
@@ -835,8 +1004,38 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
     # either failed on every C11 frame (paying the full ladder anyway) or, on MObs, refined
     # to a degraded WCS from a partial match set.
     seed_scale = scale_hint_arcsec if scale_hint_arcsec is not None else pixel_scale
-    if (rotation_hint_deg is not None and parity_hint is not None and seed_scale is not None
-            and seed_in_range):
+    have_seed = (rotation_hint_deg is not None and parity_hint is not None and seed_scale is not None
+                 and seed_in_range)
+
+    # Track mode first (try_tracked_wcs): no full-frame detection. STARFIX_TRACK=0 turns it
+    # off (used by the test harness to compare against the seeded path).
+    if have_seed and os.environ.get("STARFIX_TRACK", "1") != "0":
+        tracked = try_tracked_wcs(data, center_hint_ra_deg, center_hint_dec_deg, seed_scale,
+                                  rotation_hint_deg, parity_hint, all_world, fwhm_candidates[0])
+        if tracked is not None:
+            t_wcs, t_world, t_xy, t_rms, t_measured = tracked
+            # Gaia IDs of the matched stars, for the same result shape as the other paths.
+            t_ids = []
+            if len(t_world):
+                tree = cKDTree(np.column_stack([all_world.ra.deg, all_world.dec.deg]))
+                _, ix = tree.query(np.column_stack([t_world.ra.deg, t_world.dec.deg]), k=1)
+                t_ids = cat_ids[ix].tolist()
+            summary = compute_solution_summary(t_wcs, header, data.shape[1], data.shape[0], t_rms)
+            summary["compression"] = compression
+            return {
+                "wcs": t_wcs,
+                "num_detected": t_measured,
+                "num_catalog": len(stars),
+                "num_matched": len(t_world),
+                "matched_gaia_ids": t_ids,
+                "rms_pixels": t_rms,
+                "summary": summary,
+                "fwhm_used": fwhm_candidates[0],
+                "match_cap_used": None,
+                "method": "track",
+            }
+
+    if have_seed:
         try:
             seed_detected, seed_detected_xy = _detect_for_fwhm(fwhm_candidates[0])
         except Exception:
@@ -879,10 +1078,13 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
     matched_dec = cat_dec[idx]
     matched_ids = cat_ids[idx]
 
-    # photutils centroids are 0-indexed; astropy WCS fitting expects FITS
-    # (1,1)-based pixel convention.
-    px = src_matched[:, 0] + 1.0
-    py = src_matched[:, 1] + 1.0
+    # photutils centroids are 0-based, and so is astropy's fit_wcs_from_points (like
+    # world_to_pixel/pixel_to_world; the FITS 1-based CRPIX is handled inside astropy).
+    # Until 2026-12-22 a +1 was added here and in refine_wcs, which shifted every written
+    # WCS by 1 px in x and y: residuals on real C11 frames fell from ~1.95 to ~1.3 px RMS
+    # once removed (M 15, GJ 3470).
+    px = src_matched[:, 0]
+    py = src_matched[:, 1]
 
     world_coords = SkyCoord(ra=matched_ra, dec=matched_dec, unit="deg", frame="icrs")
     wcs = fit_wcs_from_points((px, py), world_coords)
