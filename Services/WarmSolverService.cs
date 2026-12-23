@@ -90,7 +90,11 @@ public static class WarmSolverService
         var session = _session;
         _session = null;
         if (session is null) return;
-        try { session.StopAsync().GetAwaiter().GetResult(); }
+        // Called from the app's Exit event on the UI thread. Blocking that thread on StopAsync
+        // directly deadlocked: StopAsync's awaits resume on the UI thread, which is the one
+        // being blocked, so StarFix's window closed but the process never exited. Running it
+        // on the thread pool (with a time limit) lets it finish.
+        try { Task.Run(() => session.StopAsync()).Wait(TimeSpan.FromSeconds(5)); }
         catch { /* best-effort on exit */ }
     }
 }

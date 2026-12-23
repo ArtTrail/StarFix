@@ -156,7 +156,7 @@ public class BatchSolverSession : IDisposable
             {
                 proc.StandardInput.Close(); // EOF on stdin — run_server()'s `for line in sys.stdin` exits cleanly
                 var exitTask = proc.WaitForExitAsync();
-                if (await Task.WhenAny(exitTask, Task.Delay(3000)) != exitTask)
+                if (await Task.WhenAny(exitTask, Task.Delay(3000)).ConfigureAwait(false) != exitTask)
                     proc.Kill(entireProcessTree: true);
             }
         }
@@ -168,5 +168,5 @@ public class BatchSolverSession : IDisposable
         }
     }
 
-    public void Dispose() => StopAsync().GetAwaiter().GetResult();
+    public void Dispose() => Task.Run(StopAsync).Wait(TimeSpan.FromSeconds(5));
 }
