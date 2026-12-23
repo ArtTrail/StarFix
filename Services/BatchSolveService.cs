@@ -23,10 +23,12 @@ namespace StarFix.Services;
 /// run_server() docstring for (b), and git history / plate_solver.md for (a). Both shared one
 /// root cause: the validating test data was identical copies of one file, which can never expose
 /// "a guess from file N is actively wrong for file N+1". Neither is reintroduced here.</summary>
-public record BatchSolveSummary(int Solved, int Failed, int Skipped, double? MeanRmsPixels);
+public record BatchSolveSummary(int Solved, int Failed, int Skipped, double? MeanRmsPixels, int CalibrationSkipped = 0);
 
 public static class BatchSolveService
 {
+    public static string CalibrationText(int n) => n > 0 ? $", {n} calibration file(s) skipped" : "";
+
     public static async Task<BatchSolveSummary> RunAsync(
         IReadOnlyList<string> filePaths, double radiusDeg, bool overwriteExisting,
         string? catalogDir, int maxWorkers, IProgress<string> progress,
@@ -37,10 +39,18 @@ public static class BatchSolveService
         // own PLTSOLVD header) and new-file mode (a "_solved_N" copy already exists alongside the
         // untouched source).
         var pending = new List<string>();
-        int skipped = 0;
+        int skipped = 0, calibration = 0;
         foreach (var path in filePaths)
         {
             ct.ThrowIfCancellationRequested();
+            // Darks, flats, bias, master frames and bad-pixel masks are never solvable — skip
+            // them rather than report them as failures (CalibrationFrameService).
+            if (CalibrationFrameService.CalibrationKind(path) is { } kind)
+            {
+                calibration++;
+                progress.Report($"{Path.GetFileName(path)} — calibration file ({kind}), skipping");
+                continue;
+            }
             // resolveAlreadySolved: the user chose "Continue anyway (they'll be re-solved)" in
             // the already-solved popup. Before, this check still skipped them all regardless.
             if (!resolveAlreadySolved && AlreadySolvedService.IsAlreadySolved(path))
@@ -53,8 +63,8 @@ public static class BatchSolveService
 
         if (pending.Count == 0)
         {
-            progress.Report($"Batch complete — 0 solved, 0 failed, {skipped} already solved (skipped).");
-            return new BatchSolveSummary(0, 0, skipped, null);
+            progress.Report($"Batch complete — 0 solved, 0 failed, {skipped} already solved (skipped){CalibrationText(calibration)}.");
+            return new BatchSolveSummary(0, 0, skipped, null, calibration);
         }
 
         // One CPU budget, split between parallel sessions and each session's internal race.
@@ -213,7 +223,7 @@ public static class BatchSolveService
 
         double? meanRms = solved > 0 ? rmsSum / solved : null;
         var meanRmsText = meanRms.HasValue ? $", mean RMS {meanRms:F2}px" : "";
-        progress.Report($"Batch complete in {DurationFormat.Format(batchWatch.Elapsed)} — {solved} solved, {failed} failed, {skipped} already solved (skipped){meanRmsText}.");
-        return new BatchSolveSummary(solved, failed, skipped, meanRms);
+        progress.Report($"Batch complete in {DurationFormat.Format(batchWatch.Elapsed)} — {solved} solved, {failed} failed, {skipped} already solved (skipped){CalibrationText(calibration)}{meanRmsText}.");
+        return new BatchSolveSummary(solved, failed, skipped, meanRms, calibration);
     }
 }

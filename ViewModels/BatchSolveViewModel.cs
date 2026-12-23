@@ -254,7 +254,7 @@ public partial class BatchSolveViewModel : ViewModelBase
             timer.Stop();
             var meanRmsText = summary.MeanRmsPixels.HasValue ? $", mean RMS {summary.MeanRmsPixels:F2}px" : "";
             Status = $"Batch finished in {DurationFormat.Format(stopwatch.Elapsed)} — {summary.Solved} of {summary.Solved + summary.Failed} solved, {summary.Failed} failed, " +
-                     $"{summary.Skipped} already solved (skipped){meanRmsText}.";
+                     $"{summary.Skipped} already solved (skipped){BatchSolveService.CalibrationText(summary.CalibrationSkipped)}{meanRmsText}.";
         }
         catch (OperationCanceledException)
         {
@@ -291,6 +291,6 @@ public partial class BatchSolveViewModel : ViewModelBase
         s.Contains('✓') ? BatchLogKind.Success :
         s.Contains('✗') ? BatchLogKind.Failure :
         s.Contains('⚠') ? BatchLogKind.Warning :
-        s.Contains("already solved, skipping") ? BatchLogKind.Skipped :
+        s.Contains("already solved, skipping") || s.Contains("), skipping") ? BatchLogKind.Skipped :
         BatchLogKind.Info;
 }
