@@ -566,7 +566,7 @@ def _estimate_seed_offset(seed_wcs, all_world, detected_xy, naxis1, naxis2,
 
 def try_header_seeded_wcs(ra_hint, dec_hint, naxis1, naxis2, pixel_scale_arcsec,
                            rotation_hint_deg, parity_hint, all_world, detected_xy,
-                           min_matches=8, max_rms_px=5.0,
+                           min_matches=8, max_rms_px=3.5,
                            max_rotation_change_deg=0.5, max_scale_change_frac=0.005):
     """Builds a candidate WCS directly from already-known values — position hint, known
     pixel scale, and a previous file's rotation/parity in the same batch session — instead
@@ -585,6 +585,13 @@ def try_header_seeded_wcs(ra_hint, dec_hint, naxis1, naxis2, pixel_scale_arcsec,
     physically stable within a session, but a rejected seed (e.g. after an undetected
     meridian flip) must never be returned as a degraded result, only as None, so the caller
     always falls through to the normal (unmodified) retry ladder untouched.
+
+    max_rms_px lowered from 5.0 to 3.5 (2026-12-23): in a real M 15 batch the workers' first
+    frames after a meridian flip were seeded with the pre-flip rotation (from the shared first
+    solve) and refined to a WRONG WCS — 57-77 of 276-443 stars at 4.5-5.0 px RMS, i.e. chance
+    pairs inside refine_wcs's 8 px tolerance in a dense field, which passed every gate — and
+    the following frames inherited it. Correct seeded solves on all 10 test sets peaked at
+    2.95 px (median 0.25-1.9). A rejected seed falls through to the full ladder.
 
     min_matches default lowered from an initial 15 to 8 after a real 138-file WASP-52
     session log showed 56% of files land at a final matched-star count below 15 on the full
@@ -794,7 +801,7 @@ def _cutout(data, x, y, half):
 
 
 def try_tracked_wcs(data, ra_deg, dec_deg, pixel_scale_arcsec, rotation_deg, parity, all_world,
-                    fwhm_px, n_stars=500, search_half_px=50, min_matches=8, max_rms_px=5.0,
+                    fwhm_px, n_stars=500, search_half_px=50, min_matches=8, max_rms_px=3.5,
                     max_rotation_change_deg=0.5, max_scale_change_frac=0.005):
     """Track mode: solves a frame of the same field as the previous one WITHOUT detecting
     every star in it. Profiled 2026-12-22 on the AstroPC (N100, 20 MP C11 frames): full-frame
