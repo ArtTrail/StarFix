@@ -31,4 +31,8 @@ public class AppConfig
     // Batch Solve: Add folder / dropped folders also take FITS files from every subfolder
     // (so picking a target's LIGHT folder adds all its filter folders at once).
     public bool BatchIncludeSubfolders { get; set; } = true;
+
+    // Fit SIP distortion terms when the field needs them (see SolverOptions). Off by default
+    // until VariLab, TransitLab and TOI Factory read SIP.
+    public bool FitDistortion { get; set; } = false;
 }

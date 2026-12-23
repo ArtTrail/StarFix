@@ -17,6 +17,7 @@ public partial class SettingsViewModel : ViewModelBase
         DefaultSearchRadiusDeg = cfg.DefaultSearchRadiusDeg;
         GaiaCatalogPath = cfg.GaiaCatalogPath;
         MaxWorkers = cfg.MaxWorkers;
+        FitDistortion = cfg.FitDistortion;
     }
 
     public Action? CloseCallback { get; set; }
@@ -25,6 +26,7 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty] private double _defaultSearchRadiusDeg;
     [ObservableProperty] private string _gaiaCatalogPath = "";
     [ObservableProperty] private int _maxWorkers;
+    [ObservableProperty] private bool _fitDistortion;
 
     /// <summary>Shows the resolved auto value next to the "0 = auto" field so the user knows
     /// what 0 actually means on their machine.</summary>
@@ -37,6 +39,8 @@ public partial class SettingsViewModel : ViewModelBase
         _cfg.DefaultSearchRadiusDeg = DefaultSearchRadiusDeg;
         _cfg.GaiaCatalogPath = GaiaCatalogPath;
         _cfg.MaxWorkers = MaxWorkers;
+        _cfg.FitDistortion = FitDistortion;
+        SolverOptions.FitDistortion = FitDistortion;
         ConfigService.Save(_cfg);
         SessionLogService.Write("[Settings] Saved.");
         CloseCallback?.Invoke();

@@ -161,6 +161,7 @@ public static class PlateSolveService
 
         if (!string.IsNullOrWhiteSpace(catalogDir))
             psi.EnvironmentVariables["STARFIX_GAIA_CATALOG_DIR"] = catalogDir;
+        SolverOptions.Apply(psi);
 
         SessionLogService.Write($"[PlateSolve] Starting solve: {Path.GetFileName(targetPath)}");
 

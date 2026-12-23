@@ -59,14 +59,17 @@ public static class WarmSolverService
         try
         {
             if (_session is not null && _session.IsRunning
-                && string.Equals(_sessionCatalogDir, catalogDir, StringComparison.OrdinalIgnoreCase))
+                && string.Equals(_sessionCatalogDir, catalogDir, StringComparison.OrdinalIgnoreCase)
+                && _session.FitDistortion == SolverOptions.FitDistortion)
                 return _session;
 
             if (_session is not null)
             {
-                SessionLogService.Write(_session.IsRunning
-                    ? "[WarmSolver] Catalog folder changed — restarting the solver process."
-                    : "[WarmSolver] Solver process is not running — starting a new one.");
+                SessionLogService.Write(!_session.IsRunning
+                    ? "[WarmSolver] Solver process is not running — starting a new one."
+                    : _session.FitDistortion != SolverOptions.FitDistortion
+                        ? "[WarmSolver] Distortion setting changed — restarting the solver process."
+                        : "[WarmSolver] Catalog folder changed — restarting the solver process.");
                 await _session.StopAsync();
             }
 

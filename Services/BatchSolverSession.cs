@@ -34,6 +34,10 @@ public class BatchSolverSession : IDisposable
     /// (STARFIX_RACE_MAX_WORKERS). When the batch runs several sessions in parallel, this keeps
     /// the TOTAL match-worker count (sessions × per-session race width) within the user's budget.
     /// 0 leaves the solver's own auto value (single-session batches behave exactly as before).</param>
+    /// <summary>The distortion setting this process was started with (solver options are fixed
+    /// for a process's lifetime) — WarmSolverService restarts it when the setting changes.</summary>
+    public bool FitDistortion { get; private set; }
+
     public void Start(string? catalogDir, int raceMaxWorkers = 0)
     {
         var psi = new ProcessStartInfo
@@ -50,6 +54,8 @@ public class BatchSolverSession : IDisposable
             psi.EnvironmentVariables["STARFIX_GAIA_CATALOG_DIR"] = catalogDir;
         if (raceMaxWorkers > 0)
             psi.EnvironmentVariables["STARFIX_RACE_MAX_WORKERS"] = raceMaxWorkers.ToString();
+        SolverOptions.Apply(psi);
+        FitDistortion = SolverOptions.FitDistortion;
 
         _process = new Process { StartInfo = psi };
         _process.Start();

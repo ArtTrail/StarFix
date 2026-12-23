@@ -21,6 +21,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public MainWindowViewModel()
     {
         _cfg = ConfigService.Load();
+        SolverOptions.FitDistortion = _cfg.FitDistortion;
         if (string.IsNullOrWhiteSpace(_cfg.GaiaCatalogPath))
         {
             _cfg.GaiaCatalogPath = System.IO.Path.Combine(ConfigService.AppDataDir, "gaia_catalog");

@@ -619,6 +619,105 @@ def _check_seed(seed_wcs, all_world, detected_xy, pixel_scale_arcsec, rotation_h
     return refined_wcs, keep_cat, keep_det, rms_px
 
 
+def _sip_terms(degree, low):
+    """(p, q) exponent pairs with low <= p+q <= degree."""
+    return [(p, q) for p in range(degree + 1) for q in range(degree + 1) if low <= p + q <= degree]
+
+
+def _fit_sip_inverse(wcs, naxis1, naxis2, degree):
+    """astropy's fit_wcs_from_points fits only the forward SIP (A/B, pixel -> sky) and leaves
+    AP/BP zero. Readers that go sky -> pixel with the inverse polynomial (ASTAP, wcslib users,
+    other apps) need AP/BP, so fit them here by linear least squares on a pixel grid: for
+    u = x - CRPIX1, f = u + A(u, v), find AP with u = f + AP(f, g) (same for v/B/BP)."""
+    gx, gy = np.meshgrid(np.linspace(1, naxis1, 40), np.linspace(1, naxis2, 30))
+    u = gx.ravel() - wcs.wcs.crpix[0]
+    v = gy.ravel() - wcs.wcs.crpix[1]
+    a, b = wcs.sip.a, wcs.sip.b
+    fu = u + sum(a[p, q] * u ** p * v ** q for p, q in _sip_terms(degree, 2))
+    fv = v + sum(b[p, q] * u ** p * v ** q for p, q in _sip_terms(degree, 2))
+    inv_deg = degree + 1
+    terms = _sip_terms(inv_deg, 1)
+    m = np.column_stack([fu ** p * fv ** q for p, q in terms])
+    cu, *_ = np.linalg.lstsq(m, u - fu, rcond=None)
+    cv, *_ = np.linalg.lstsq(m, v - fv, rcond=None)
+    ap = np.zeros((inv_deg + 1, inv_deg + 1))
+    bp = np.zeros((inv_deg + 1, inv_deg + 1))
+    for (p, q), x, y in zip(terms, cu, cv):
+        ap[p, q], bp[p, q] = x, y
+    from astropy.wcs import Sip
+    wcs.sip = Sip(a, b, ap, bp, wcs.wcs.crpix)
+    return wcs
+
+
+def fit_distortion(wcs_linear, world, xy, naxis1, naxis2, min_gain=0.05, order_hint=None):
+    """Adds SIP distortion terms to a solved WCS when the field measurably needs them.
+
+    Measured 2026-12-23 against ASTAP -sip on the same frames: on the C11 at 1925 mm (comet
+    C/2025 K1) ASTAP's distortion terms beat StarFix's linear fit by ~40% (0.58 vs 0.94 px
+    median), and on GJ 3470 / HD 260655 by ~0.1 px — real optical distortion a linear WCS
+    can't represent.
+
+    Order 3 with >= 60 matched stars, order 2 with >= 25, none below. Guard against fitting
+    noise (few stars, or a field without distortion): two-fold cross-validation — fit on half
+    the stars, measure on the other half, both ways — and keep the distortion only if it
+    predicts the held-out stars at least min_gain (5%) better than a linear fit does.
+    Returns (wcs, rms_px, degree) — the input WCS and degree 0 when distortion isn't kept.
+    xy is 0-based like every other position here.
+
+    order_hint (batch sessions): the previous frame's decision. A camera's distortion doesn't
+    change between frames, so with a hint the cross-validation (4 of the 5 fits, ~0.1-0.2 s on
+    a 20 MP frame on the ROG) is skipped: hint 0 = no distortion, hint > 0 = fit directly at
+    up to that order, kept only if it beats the linear fit's own residuals by min_gain.
+    """
+    n = len(xy)
+    if n >= 60:
+        degree = 3
+    elif n >= 25:
+        degree = 2
+    else:
+        return wcs_linear, None, 0
+    if order_hint is not None:
+        if order_hint == 0:
+            return wcs_linear, None, 0
+        degree = min(degree, order_hint)
+        lx, ly = wcs_linear.world_to_pixel(world)
+        lin_rms = float(np.sqrt(np.mean((lx - xy[:, 0]) ** 2 + (ly - xy[:, 1]) ** 2)))
+        try:
+            w = fit_wcs_from_points((xy[:, 0], xy[:, 1]), world, sip_degree=degree)
+            w = _fit_sip_inverse(w, naxis1, naxis2, degree)
+        except Exception:
+            return wcs_linear, None, 0
+        px, py = w.world_to_pixel(world)
+        rms = float(np.sqrt(np.mean((px - xy[:, 0]) ** 2 + (py - xy[:, 1]) ** 2)))
+        if not np.isfinite(rms) or rms > (1.0 - min_gain) * lin_rms:
+            return wcs_linear, None, 0
+        return w, rms, degree
+    idx = np.arange(n)
+    halves = (idx % 2 == 0, idx % 2 == 1)
+
+    def held_out(sip_deg):
+        se, cnt = 0.0, 0
+        for train, test in (halves, halves[::-1]):
+            w = fit_wcs_from_points((xy[train, 0], xy[train, 1]), world[train], sip_degree=sip_deg)
+            px, py = w.world_to_pixel(world[test])
+            se += float(np.sum((px - xy[test, 0]) ** 2 + (py - xy[test, 1]) ** 2))
+            cnt += int(test.sum())
+        return np.sqrt(se / cnt)
+
+    try:
+        lin = held_out(None)
+        sip = held_out(degree)
+    except Exception:
+        return wcs_linear, None, 0
+    if not np.isfinite(sip) or sip > (1.0 - min_gain) * lin:
+        return wcs_linear, None, 0
+    w = fit_wcs_from_points((xy[:, 0], xy[:, 1]), world, sip_degree=degree)
+    w = _fit_sip_inverse(w, naxis1, naxis2, degree)
+    px, py = w.world_to_pixel(world)
+    rms = float(np.sqrt(np.mean((px - xy[:, 0]) ** 2 + (py - xy[:, 1]) ** 2)))
+    return w, rms, degree
+
+
 def _build_seed_wcs(ra_deg, dec_deg, naxis1, naxis2, pixel_scale_arcsec, rotation_deg, parity):
     """Same CD-matrix construction as try_header_seeded_wcs (see its docstring)."""
     s = pixel_scale_arcsec / 3600.0
@@ -839,12 +938,24 @@ def _find_image_hdu_index(hdul) -> int:
     return -1
 
 
+def _maybe_distortion(wcs, rms_px, world, xy, shape, order_hint=None):
+    """fit_distortion on a finished solution's matched stars. Off unless STARFIX_SIP=1 (the
+    StarFix app sets it from Settings > Fit lens distortion): VariLab, TransitLab and TOI
+    Factory read only the linear CD part of a WCS, which for a distortion solution is worse at
+    the frame edges than a plain linear fit. Returns (wcs, rms_px, sip_order)."""
+    if os.environ.get("STARFIX_SIP", "0") != "1":
+        return wcs, rms_px, 0
+    w, rms, order = fit_distortion(wcs, world, np.asarray(xy, dtype=float), shape[1], shape[0],
+                                   order_hint=order_hint)
+    return (w, rms, order) if order else (wcs, rms_px, 0)
+
+
 def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
           max_stars: int = 2000, fwhm: float = None, threshold_sigma: float = 6.0,
           assumed_seeing_arcsec: float = 1.5, fwhm_hint: float = None, match_cap_hint: int = None,
           rotation_hint_deg: float = None, parity_hint: str = None,
           center_hint_ra_deg: float = None, center_hint_dec_deg: float = None,
-          scale_hint_arcsec: float = None):
+          scale_hint_arcsec: float = None, distortion_hint: int = None):
     with fits.open(filepath) as hdul:
         data = None
         header = None
@@ -1014,6 +1125,7 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
                                   rotation_hint_deg, parity_hint, all_world, fwhm_candidates[0])
         if tracked is not None:
             t_wcs, t_world, t_xy, t_rms, t_measured = tracked
+            t_wcs, t_rms, t_sip = _maybe_distortion(t_wcs, t_rms, t_world, t_xy, data.shape, distortion_hint)
             # Gaia IDs of the matched stars, for the same result shape as the other paths.
             t_ids = []
             if len(t_world):
@@ -1022,6 +1134,7 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
                 t_ids = cat_ids[ix].tolist()
             summary = compute_solution_summary(t_wcs, header, data.shape[1], data.shape[0], t_rms)
             summary["compression"] = compression
+            summary["distortion_order"] = t_sip
             return {
                 "wcs": t_wcs,
                 "num_detected": t_measured,
@@ -1046,10 +1159,14 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
                 rotation_hint_deg, parity_hint, all_world, seed_detected_xy)
             if seed is not None:
                 seed_wcs, seed_keep_cat, seed_keep_det, seed_rms_px = seed
+                seed_wcs, seed_rms_px, seed_sip = _maybe_distortion(
+                    seed_wcs, seed_rms_px, all_world[seed_keep_cat], seed_detected_xy[seed_keep_det], data.shape,
+                    distortion_hint)
                 matched_ids = cat_ids[seed_keep_cat]
                 summary = compute_solution_summary(
                     seed_wcs, header, data.shape[1], data.shape[0], seed_rms_px)
                 summary["compression"] = compression
+                summary["distortion_order"] = seed_sip
                 return {
                     "wcs": seed_wcs,
                     "num_detected": len(seed_detected),
@@ -1097,15 +1214,19 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
         fit_x, fit_y = wcs.world_to_pixel(all_world[keep_cat])
         residual_px = np.hypot(fit_x - detected_xy[keep_det, 0], fit_y - detected_xy[keep_det, 1])
         num_matched = len(keep_cat)
+        fit_world, fit_xy = all_world[keep_cat], detected_xy[keep_det]
     else:
         fit_x, fit_y = wcs.world_to_pixel(world_coords)
         residual_px = np.hypot(fit_x - src_matched[:, 0], fit_y - src_matched[:, 1])
         num_matched = len(idx)
+        fit_world, fit_xy = world_coords, src_matched
 
     rms_px = float(np.sqrt(np.mean(residual_px**2)))
+    wcs, rms_px, full_sip = _maybe_distortion(wcs, rms_px, fit_world, fit_xy, data.shape, distortion_hint)
 
     summary = compute_solution_summary(wcs, header, data.shape[1], data.shape[0], rms_px)
     summary["compression"] = compression
+    summary["distortion_order"] = full_sip
 
     return {
         "wcs": wcs,
@@ -1290,7 +1411,29 @@ def wcs_cd_cards(wcs):
         ("CDELT2", cdelt2, "Pixel scale Y (deg/px), informational"),
         ("CROTA1", crota1, "Image rotation (deg), informational"),
         ("CROTA2", crota2, "Image rotation (deg), informational"),
-    ]
+    ] + _sip_cards(wcs)
+
+
+def _sip_cards(wcs):
+    """SIP distortion cards (forward A/B and inverse AP/BP) when the solution has them; the
+    CTYPEs become RA---TAN-SIP / DEC--TAN-SIP, the standard every SIP-aware reader looks for.
+    Readers that ignore SIP still get the CD matrix, which is the linear part at CRPIX."""
+    sip = getattr(wcs, "sip", None)
+    if sip is None:
+        return []
+    cards = [("CTYPE1", "RA---TAN-SIP", "TAN projection + SIP distortion"),
+             ("CTYPE2", "DEC--TAN-SIP", "TAN projection + SIP distortion")]
+    for name, m, comment in (("A", sip.a, "forward"), ("B", sip.b, "forward"),
+                             ("AP", sip.ap, "inverse"), ("BP", sip.bp, "inverse")):
+        if m is None:
+            continue
+        order = m.shape[0] - 1
+        cards.append((f"{name}_ORDER", order, f"SIP {comment} polynomial order"))
+        for p in range(order + 1):
+            for q in range(order + 1):
+                if p + q <= order and m[p, q] != 0.0:
+                    cards.append((f"{name}_{p}_{q}", float(m[p, q]), f"SIP {comment} coefficient"))
+    return cards
 
 
 def _resolve_ra_dec(filepath: str, ra: float, dec: float):
@@ -1368,6 +1511,10 @@ def run_server():
     last_center_ra_deg = None
     last_center_dec_deg = None
     last_scale_arcsec = None
+    # Distortion decision of the previous frame (see fit_distortion's order_hint); re-checked
+    # with full cross-validation every 20 frames in case conditions change.
+    last_distortion = None
+    since_distortion_check = 0
 
     for line in sys.stdin:
         line = line.strip()
@@ -1388,10 +1535,15 @@ def run_server():
                 last_center_ra_deg = seed.get("center_ra_deg")
                 last_center_dec_deg = seed.get("center_dec_deg")
                 last_scale_arcsec = seed.get("pixel_scale_arcsec")
+            hint = last_distortion if since_distortion_check < 20 else None
             result = solve(req["file"], ra, dec, float(req["radius"]),
                             rotation_hint_deg=last_rotation_deg, parity_hint=last_parity,
                             center_hint_ra_deg=last_center_ra_deg, center_hint_dec_deg=last_center_dec_deg,
-                            scale_hint_arcsec=last_scale_arcsec)
+                            scale_hint_arcsec=last_scale_arcsec, distortion_hint=hint)
+            if hint is None:
+                since_distortion_check = 0
+            since_distortion_check += 1
+            last_distortion = result["summary"].get("distortion_order", 0)
 
             write_wcs_to_file(req["file"], result["wcs"])
             text = format_solution_summary(result)

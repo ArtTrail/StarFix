@@ -135,6 +135,7 @@ class Program
         SessionLogService.Write($"[Headless] Solve requested: {file}");
 
         var cfg = ConfigService.Load();
+        SolverOptions.FitDistortion = cfg.FitDistortion;
         if (string.IsNullOrWhiteSpace(cfg.GaiaCatalogPath))
         {
             cfg.GaiaCatalogPath = Path.Combine(ConfigService.AppDataDir, "gaia_catalog");
@@ -252,6 +253,7 @@ class Program
         SessionLogService.Write($"[AstapCompat] Solve requested: {file} (update={update})");
 
         var cfg = ConfigService.Load();
+        SolverOptions.FitDistortion = cfg.FitDistortion;
         if (string.IsNullOrWhiteSpace(cfg.GaiaCatalogPath))
         {
             cfg.GaiaCatalogPath = Path.Combine(ConfigService.AppDataDir, "gaia_catalog");

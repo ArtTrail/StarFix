@@ -13,6 +13,9 @@
         <CheckBox Content="Overwrite existing files (write WCS in place)" IsChecked="{Binding OverwriteExisting}"/>
         <TextBlock Classes="hint" TextWrapping="Wrap"
                    Text="When off, each solve writes a new '&lt;file&gt;_solved_N.fits' copy instead of touching the original."/>
+        <CheckBox Content="Fit lens distortion (SIP)" IsChecked="{Binding FitDistortion}" AutomationProperties.Name="Fit lens distortion"/>
+        <TextBlock Classes="hint" TextWrapping="Wrap"
+                   Text="Adds distortion terms when the field measurably needs them (enough stars, and they predict star positions at least 5% better). Much more accurate toward the frame edges on fields with optical distortion. Leave it off if you use the solved files in VariLab, TransitLab or TOI Factory: they don't read distortion terms yet, and without them the solution is less accurate at the edges. FluxLab reads them."/>
 
         <TextBlock Classes="h2" Text="Defaults" Margin="0,10,0,0"/>
         <StackPanel Spacing="4">
