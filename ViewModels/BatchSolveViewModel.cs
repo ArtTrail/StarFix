@@ -205,7 +205,11 @@ public partial class BatchSolveViewModel : ViewModelBase
 
         // Live elapsed time for the whole batch, so the user can see how long it has run.
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        string Running() => $"Running {paths.Count} file(s)… {DurationFormat.Format(stopwatch.Elapsed)}";
+        // Live tally: "x of y solved, z failed", where y counts only the files that will
+        // actually be solved (already-solved files reported as skipped are taken out).
+        int solvedCount = 0, failedCount = 0, skippedCount = 0;
+        string Tally() => $"{solvedCount} of {paths.Count - skippedCount} solved, {failedCount} failed";
+        string Running() => $"Running {paths.Count} file(s)… {DurationFormat.Format(stopwatch.Elapsed)} — {Tally()}";
         Status = Running();
         var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         timer.Tick += (_, _) => Status = Running();
@@ -213,23 +217,35 @@ public partial class BatchSolveViewModel : ViewModelBase
         _cts = new CancellationTokenSource();
         // Progress<T> marshals back onto the UI thread captured here (Start runs on it), so
         // mutating the ObservableCollection from the callback is safe.
-        var progress = new Progress<string>(s => LogLines.Add(new BatchLogLine { Text = s, Kind = ClassifyLine(s) }));
+        var progress = new Progress<string>(s =>
+        {
+            var kind = ClassifyLine(s);
+            if (kind == BatchLogKind.Skipped) skippedCount++;
+            LogLines.Add(new BatchLogLine { Text = s, Kind = kind });
+        });
+        // Counts each finished file (called on the UI thread, like OnResult itself).
+        Action<SolveOutcome> onResult = outcome =>
+        {
+            if (outcome.Success) solvedCount++; else failedCount++;
+            Status = Running();
+            OnResult?.Invoke(outcome);
+        };
         var catalogDir = string.IsNullOrWhiteSpace(_cfg.GaiaCatalogPath) ? null : _cfg.GaiaCatalogPath;
 
         try
         {
             var summary = await BatchSolveService.RunAsync(
                 paths, RadiusDeg, _cfg.OverwriteExisting,
-                catalogDir, _cfg.MaxWorkers, progress, OnResult, _cts.Token);
+                catalogDir, _cfg.MaxWorkers, progress, onResult, _cts.Token);
             timer.Stop();
             var meanRmsText = summary.MeanRmsPixels.HasValue ? $", mean RMS {summary.MeanRmsPixels:F2}px" : "";
-            Status = $"Batch finished in {DurationFormat.Format(stopwatch.Elapsed)} — {summary.Solved} solved, {summary.Failed} failed, " +
+            Status = $"Batch finished in {DurationFormat.Format(stopwatch.Elapsed)} — {summary.Solved} of {summary.Solved + summary.Failed} solved, {summary.Failed} failed, " +
                      $"{summary.Skipped} already solved (skipped){meanRmsText}.";
         }
         catch (OperationCanceledException)
         {
             timer.Stop();
-            Status = $"Cancelled after {DurationFormat.Format(stopwatch.Elapsed)}.";
+            Status = $"Cancelled after {DurationFormat.Format(stopwatch.Elapsed)} — {Tally()}.";
         }
         catch (Exception ex)
         {
