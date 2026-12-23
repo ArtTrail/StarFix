@@ -1174,6 +1174,18 @@ def run_server():
         try:
             req = json.loads(line)
             ra, dec = _resolve_ra_dec(req["file"], req.get("ra"), req.get("dec"))
+            # A batch's other workers start from the solution of the batch's first frame,
+            # solved once with every core (BatchSolveService), instead of each paying a full
+            # solve for its own first frame. Used only before this process has solved anything
+            # itself; solve() still skips it if it's a different target, and its quality gates
+            # reject it (falling back to a full solve) if it doesn't fit this frame.
+            seed = req.get("seed")
+            if seed and last_rotation_deg is None:
+                last_rotation_deg = seed.get("rotation_deg")
+                last_parity = seed.get("parity")
+                last_center_ra_deg = seed.get("center_ra_deg")
+                last_center_dec_deg = seed.get("center_dec_deg")
+                last_scale_arcsec = seed.get("pixel_scale_arcsec")
             result = solve(req["file"], ra, dec, float(req["radius"]),
                             rotation_hint_deg=last_rotation_deg, parity_hint=last_parity,
                             center_hint_ra_deg=last_center_ra_deg, center_hint_dec_deg=last_center_dec_deg,

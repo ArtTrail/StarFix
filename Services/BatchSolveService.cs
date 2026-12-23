@@ -63,7 +63,8 @@ public static class BatchSolveService
         int racePerSession = Math.Max(1, budget / sessionCount);
 
         progress.Report($"Solving {pending.Count} file(s) across {sessionCount} parallel worker(s)" +
-                        (racePerSession > 1 ? $", {racePerSession} race slots each" : "") + "…");
+                        (racePerSession > 1 ? $", {racePerSession} race slots each" : "") +
+                        (sessionCount > 1 ? "; the first file is solved with all of them and its solution shared" : "") + "…");
 
         var batchWatch = System.Diagnostics.Stopwatch.StartNew();
         int solved = 0, failed = 0, completed = 0;
@@ -108,13 +109,24 @@ public static class BatchSolveService
             }
         }
 
+        // Shared first solve: the first frame is solved by session 0 with the WHOLE worker budget
+        // as its race width, while the other sessions wait; they then start from that solution
+        // (the seeded shortcut) instead of each doing a full solve of its own first frame on one
+        // core. Measured 2026-12-22 on the AstroPC (Intel N100, 4 cores): four parallel one-core
+        // full solves took ~69 s, one four-core full solve 10.7 s. A seed that doesn't fit a
+        // session's first frame (another target, a meridian flip, too much drift) is rejected by
+        // the solver's own gates and that frame gets a normal full solve.
+        bool shareFirst = sessionCount > 1;
+        var firstSolution = new TaskCompletionSource<SolveSummary?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!shareFirst) firstSolution.TrySetResult(null);
+
         var sessions = new List<BatchSolverSession>();
         try
         {
             for (int s = 0; s < sessionCount; s++)
             {
                 var session = new BatchSolverSession();
-                session.Start(catalogDir, racePerSession);
+                session.Start(catalogDir, shareFirst && s == 0 ? budget : racePerSession);
                 sessions.Add(session);
             }
 
@@ -125,6 +137,23 @@ public static class BatchSolveService
             // ObservableCollection) and the accounting below stay single-threaded in practice —
             // the lock/Interlocked are belt-and-suspenders in case that ever changes.
             async Task RunSession(BatchSolverSession session, int sessionIndex)
+            {
+                SolveSummary? seed = null;
+                if (sessionIndex != 0)
+                    seed = await firstSolution.Task.WaitAsync(ct);
+                try
+                {
+                    await RunSessionFiles(session, sessionIndex, seed);
+                }
+                finally
+                {
+                    // Session 0 sets this after its first file; this covers it ending early
+                    // (cancel, error) so the other sessions never wait forever.
+                    if (sessionIndex == 0) firstSolution.TrySetResult(null);
+                }
+            }
+
+            async Task RunSessionFiles(BatchSolverSession session, int sessionIndex, SolveSummary? seed)
             {
                 while (true)
                 {
@@ -148,8 +177,11 @@ public static class BatchSolveService
                     }
 
                     var fileWatch = System.Diagnostics.Stopwatch.StartNew();
-                    var outcome = await session.SolveOneAsync(path, ra, dec, radiusDeg, overwriteExisting, ct);
+                    var outcome = await session.SolveOneAsync(path, ra, dec, radiusDeg, overwriteExisting, ct, seed);
+                    seed = null; // only for this session's first file
                     outcome.Elapsed = fileWatch.Elapsed;
+                    if (sessionIndex == 0)
+                        firstSolution.TrySetResult(outcome.Success ? outcome.Result?.Summary : null);
                     var took = DurationFormat.Format(fileWatch.Elapsed);
 
                     int done;
