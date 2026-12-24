@@ -208,7 +208,7 @@ public static class PlateSolveService
             targetPath = ApplyWcsSuffixIfNeeded(targetPath, overwriteExisting);
 
         SessionLogService.Write($"[PlateSolve] OK — {Path.GetFileName(targetPath)} — " +
-            $"{result?.NumMatched}/{result?.NumDetected} matched, RMS {result?.RmsPixels:F2}px");
+            $"{result?.NumMatched}/{result?.NumDetected} matched, RMS {result?.RmsPixels:F2}px{result?.DistortionLogSuffix}");
 
         return new SolveOutcome
         {

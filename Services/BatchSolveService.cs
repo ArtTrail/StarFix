@@ -204,7 +204,7 @@ public static class BatchSolveService
                     }
 
                     progress.Report(outcome.Success
-                        ? $"[{done}/{pending.Count}] ✓  {name} — {outcome.Result?.NumMatched}/{outcome.Result?.NumDetected} matched, RMS {outcome.Result?.RmsPixels:F2}px, {took}"
+                        ? $"[{done}/{pending.Count}] ✓  {name} — {outcome.Result?.NumMatched}/{outcome.Result?.NumDetected} matched, RMS {outcome.Result?.RmsPixels:F2}px{outcome.Result?.DistortionLogSuffix}, {took}"
                         : $"[{done}/{pending.Count}] ✗  {name} — {outcome.ErrorMessage} ({took})");
 
                     onResult?.Invoke(outcome);

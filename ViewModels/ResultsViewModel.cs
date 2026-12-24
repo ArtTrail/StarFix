@@ -96,7 +96,7 @@ public partial class ResultsViewModel : ViewModelBase
         foreach (var entry in Entries)
         {
             writer.WriteLine($"{entry.FileName}  ({entry.TimingText})");
-            writer.WriteLine(entry.Success ? entry.Result?.Text ?? "" : $"FAILED — {entry.ErrorMessage}");
+            writer.WriteLine(entry.Success ? entry.Result?.DisplayText ?? "" : $"FAILED — {entry.ErrorMessage}");
             writer.WriteLine();
         }
     }
@@ -113,7 +113,7 @@ public partial class ResultsViewModel : ViewModelBase
             "FileName", "Timestamp", "SolveSeconds", "Success", "ErrorMessage",
             "CenterRaDeg", "CenterDecDeg", "PixelScaleArcsec", "RotationDeg", "Parity",
             "FovWidthArcmin", "FovHeightArcmin",
-            "NumDetected", "NumCatalog", "NumMatched", "RmsPixels", "RmsArcsec",
+            "NumDetected", "NumCatalog", "NumMatched", "RmsPixels", "RmsArcsec", "SipOrder",
         }));
 
         var ic = System.Globalization.CultureInfo.InvariantCulture;
@@ -139,6 +139,7 @@ public partial class ResultsViewModel : ViewModelBase
                 entry.Result?.NumMatched.ToString(ic) ?? "",
                 entry.Result?.RmsPixels.ToString(ic) ?? "",
                 s?.RmsArcsec.ToString(ic) ?? "",
+                s?.DistortionOrder?.ToString(ic) ?? "",
             };
             writer.WriteLine(string.Join(',', Array.ConvertAll(fields, CsvEscape)));
         }

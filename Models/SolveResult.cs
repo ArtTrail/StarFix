@@ -15,6 +15,25 @@ public class SolveResultJson
     [JsonPropertyName("rms_pixels")]   public double RmsPixels { get; set; }
     [JsonPropertyName("fwhm_used")]       public double? FwhmUsed { get; set; }
     [JsonPropertyName("match_cap_used")]  public int? MatchCapUsed { get; set; }
+
+    /// <summary>"SIP order 3" or "linear (no SIP)"; empty when the solver didn't say.</summary>
+    [JsonIgnore]
+    public string DistortionText => Summary.DistortionOrder switch
+    {
+        null => "",
+        > 0 and var n => $"SIP order {n}",
+        _ => "linear (no SIP)",
+    };
+
+    /// <summary>Log suffix, e.g. ", SIP order 3"; empty when the solver didn't say.</summary>
+    [JsonIgnore]
+    public string DistortionLogSuffix => DistortionText.Length > 0 ? ", " + DistortionText : "";
+
+    /// <summary>The solver's summary text plus the distortion line (the Results card).</summary>
+    [JsonIgnore]
+    public string DisplayText => DistortionText.Length > 0
+        ? Text + "\nDistortion:          " + DistortionText
+        : Text;
 }
 
 /// <summary>Outcome of a single solve attempt (success or failure), as consumed by the UI.</summary>

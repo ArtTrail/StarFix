@@ -20,6 +20,10 @@ public class SolveSummary
     [JsonPropertyName("focal_length_derived_mm")] public double? FocalLengthDerivedMm { get; set; }
     [JsonPropertyName("rms_arcsec")] public double RmsArcsec { get; set; }
 
+    /// <summary>SIP distortion order written to the file (2 or 3), 0 for a linear (TAN) solution.
+    /// Null for results saved before StarFix reported it.</summary>
+    [JsonPropertyName("distortion_order")] public int? DistortionOrder { get; set; }
+
     // Raw WCS terms, straight from the fitted solution — used to build the ASTAP-compatible
     // .ini sidecar (see astap-compat mode), which needs these exact values rather than an
     // approximation reconstructed from the derived fields above.

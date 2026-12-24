@@ -156,7 +156,7 @@ public class BatchSolverSession : IDisposable
             var result = JsonSerializer.Deserialize<SolveResultJson>(responseLine);
             targetPath = PlateSolveService.ApplyWcsSuffixIfNeeded(targetPath, overwriteExisting);
             SessionLogService.Write($"[BatchSolverSession] OK — {Path.GetFileName(targetPath)} — " +
-                $"{result?.NumMatched}/{result?.NumDetected} matched, RMS {result?.RmsPixels:F2}px");
+                $"{result?.NumMatched}/{result?.NumDetected} matched, RMS {result?.RmsPixels:F2}px{result?.DistortionLogSuffix}");
             return new SolveOutcome { SourcePath = sourcePath, SolvedPath = targetPath, Success = true, Result = result };
         }
         finally
