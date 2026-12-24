@@ -24,7 +24,7 @@
 // up its own Submit Feedback feature.
 
 const REPO_OWNER = "ArtTrail";
-const REPO_ALLOWLIST = ["StarFix", "TransitLab", "VariLab", "FluxLab", "FITS-Calibrator"];
+const REPO_ALLOWLIST = ["StarFix", "TransitLab", "VariLab", "FluxLab", "FITS-Calibrator", "SOQyT", "TOILab"];
 
 export default {
   async fetch(request, env) {
