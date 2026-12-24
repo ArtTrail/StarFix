@@ -181,17 +181,18 @@ public partial class MainWindow : Window
     /// <summary>#22: Help → Support — how to get help (email with a Copy button).</summary>
     private void OnSupportClick(object? sender, RoutedEventArgs e)
     {
+        var view = new SupportView();
         var win = new Window
         {
             Title                 = "Support",
-            Width                 = 480,
-            Height                = 440,
-            MinWidth              = 380,
-            MinHeight             = 300,
+            Width                 = 500,
+            SizeToContent         = SizeToContent.Height,
+            MinWidth              = 360,
             CanResize             = true,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content               = new SupportView(),
+            Content               = view,
         };
+        view.OpenFeedback = () => { win.Close(); OnBugReportClick(null, new RoutedEventArgs()); };
         win.Show(this);
     }
 

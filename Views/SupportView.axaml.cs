@@ -1,38 +1,29 @@
 using System;
-using System.Diagnostics;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 
 namespace StarFix.Views;
 
-/// <summary>#22: Help → Support — how to get help (email, clickable mailto: link + Copy).</summary>
+/// <summary>#22: Help → Support — support email and Submit Feedback (TransitLab's layout, no Slack).</summary>
 public partial class SupportView : UserControl
 {
     public const string SupportEmail = "art.trail@icloud.com";
 
-    public SupportView()
-    {
-        InitializeComponent();
-        VersionText.Text = $"Version {AppVersion.Version}";
-    }
+    public SupportView() => InitializeComponent();
 
-    private void OnEmailClick(object? sender, RoutedEventArgs e)
-    {
-        var subject = Uri.EscapeDataString($"StarFix {AppVersion.Version} support");
-        try { Process.Start(new ProcessStartInfo($"mailto:{SupportEmail}?subject={subject}") { UseShellExecute = true }); }
-        catch { CopiedText.Text = "No mail program answered. Use Copy and paste the address into your email."; }
-    }
+    /// <summary>Set by the main window: opens Help → Submit Feedback.</summary>
+    public Action? OpenFeedback { get; set; }
 
-    private async void OnCopyClick(object? sender, RoutedEventArgs e)
+    private void OnFeedbackClick(object? sender, RoutedEventArgs e) => OpenFeedback?.Invoke();
+
+    private async void OnCopyEmailClick(object? sender, RoutedEventArgs e)
     {
-        try
-        {
-            if (TopLevel.GetTopLevel(this)?.Clipboard is { } cb)
-            {
-                await cb.SetTextAsync(SupportEmail);
-                CopiedText.Text = "✓ Copied.";
-            }
-        }
-        catch { CopiedText.Text = "Couldn't copy. Select the address by hand."; }
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } cb) return;
+        await cb.SetTextAsync(SupportEmail);
+        CopiedText.IsVisible = true;
+        await Task.Delay(2000);
+        Dispatcher.UIThread.Post(() => CopiedText.IsVisible = false);
     }
 }

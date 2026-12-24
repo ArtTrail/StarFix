@@ -179,7 +179,7 @@
 
                 <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="Getting help"/>
                 <TextBlock TextWrapping="Wrap"
-                           Text="Help → Support shows the email address for help with StarFix, as a link that opens a new email in your mail program, with a Copy button if you'd rather paste it. Please include your StarFix version (shown in the Support window) and what you were doing. To report a bug or suggest a change, use Help → Submit Feedback."/>
+                           Text="Help → Support shows the email address for help with StarFix, with a Copy button to paste it into your own email app. When you write about a problem, attach the diagnostics log (Tools → Diagnostics → Save Log). To report a suspected bug or suggest a new feature, use Help → Submit Feedback (the Support window has a button for it): it goes straight to the StarFix issue list."/>
 
                 <TextBlock x:Name="Section9" Classes="h2" Text="9. Under the hood: packages, pipeline, and algorithms" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
