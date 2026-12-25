@@ -27,3 +27,6 @@ Thumbs.db
 # Wrangler's local cache (Cloudflare Workers CLI) — account metadata/build cache, not
 # source; real secrets are never written to disk here at all (set via `wrangler secret put`).
 CloudflareWorkers/**/.wrangler/
+
+# Python bytecode from running the solver or its tests (would otherwise ship via PySolver\**)
+__pycache__/

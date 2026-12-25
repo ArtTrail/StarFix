@@ -20,6 +20,13 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
+  <!-- The test projects under tests\ are built on their own; keep their sources out of the app. -->
+  <ItemGroup>
+    <Compile Remove="tests\**" />
+    <None Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+  </ItemGroup>
+
   <ItemGroup>
     <Folder Include="Models\" />
     <AvaloniaResource Include="Assets\**" />
@@ -27,7 +34,7 @@
          the app, not as a compiled asset — copied to the output directory so
          SolverRuntimeService can find it next to the .exe at runtime, the same way VariLab
          locates its bundled PsfEngine and TransitLab locates its own bundled resources. -->
-    <None Include="PySolver\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="PySolver\**" Exclude="PySolver\**\__pycache__\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <None Include="docs\StarFix_User_Guide.pdf" Link="docs\StarFix_User_Guide.pdf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
