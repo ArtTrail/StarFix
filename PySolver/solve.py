@@ -698,6 +698,11 @@ def _fit_sip_inverse(wcs, naxis1, naxis2, degree):
     return wcs
 
 
+# Fewer matched stars than this and fit_distortion fits no distortion at all: that frame says
+# nothing about the optics, so a batch worker doesn't record it as a decision (run_server).
+MIN_SIP_STARS = 25
+
+
 def fit_distortion(wcs_linear, world, xy, naxis1, naxis2, min_gain=0.05, order_hint=None):
     """Adds SIP distortion terms to a solved WCS when the field measurably needs them.
 
@@ -716,19 +721,20 @@ def fit_distortion(wcs_linear, world, xy, naxis1, naxis2, min_gain=0.05, order_h
     order_hint (batch sessions): the previous frame's decision. A camera's distortion doesn't
     change between frames, so with a hint the cross-validation (4 of the 5 fits, ~0.1-0.2 s on
     a 20 MP frame on the ROG) is skipped: hint 0 = no distortion, hint > 0 = fit directly at
-    up to that order, kept only if it beats the linear fit's own residuals by min_gain.
+    this frame's own order (by its star count), kept only if it beats the linear fit's own
+    residuals by min_gain. The hint's order is not a ceiling: a frame with 25-59 stars decides
+    order 2 only because it has too few stars for order 3, not because the optics need less.
     """
     n = len(xy)
     if n >= 60:
         degree = 3
-    elif n >= 25:
+    elif n >= MIN_SIP_STARS:
         degree = 2
     else:
         return wcs_linear, None, 0
     if order_hint is not None:
         if order_hint == 0:
             return wcs_linear, None, 0
-        degree = min(degree, order_hint)
         lx, ly = wcs_linear.world_to_pixel(world)
         lin_rms = float(np.sqrt(np.mean((lx - xy[:, 0]) ** 2 + (ly - xy[:, 1]) ** 2)))
         try:
@@ -1146,6 +1152,13 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
         sep_deg = np.degrees(np.arccos(np.clip(
             np.sin(d1) * np.sin(d2) + np.cos(d1) * np.cos(d2) * np.cos(r1 - r2), -1.0, 1.0)))
         seed_in_range = sep_deg <= radius_deg + (fov_radius_deg or 0.0)
+    # The distortion hint is the previous frame's decision about ITS optics. A frame of
+    # another field may come from another telescope (a batch of several folders, or the
+    # GUI's warm server between single solves), so it gets the full check instead. Found
+    # 2026-12-25: two sparse linear frames of one target made the next target, an M 15
+    # frame that needs SIP order 3 (1.04 px), come out linear at 1.27 px.
+    if not seed_in_range:
+        distortion_hint = None
     # The seed's scale is the previous solve's MEASURED scale when available, not the
     # FOCALLEN/XPIXSZ estimate — measured 2026-12-18 the header estimate is off by 3% on MObs
     # (5.009 vs 5.160 "/px) and 0.5% on the C11 (0.2572 vs 0.2586), i.e. 12-17px at the
@@ -1184,6 +1197,8 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
                 "fwhm_used": fwhm_candidates[0],
                 "match_cap_used": None,
                 "method": "track",
+                "same_field": seed_in_range,
+                "distortion_hint_used": distortion_hint,
             }
 
     if have_seed:
@@ -1215,6 +1230,8 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
                     "summary": summary,
                     "fwhm_used": fwhm_candidates[0],
                     "match_cap_used": None,
+                    "same_field": seed_in_range,
+                    "distortion_hint_used": distortion_hint,
                 }
 
     (fwhm_used, match_cap_used), transform, (src_matched, tgt_matched), detected_by_fwhm = \
@@ -1276,6 +1293,8 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
         "summary": summary,
         "fwhm_used": fwhm_used,
         "match_cap_used": match_cap_used,
+        "same_field": seed_in_range,
+        "distortion_hint_used": distortion_hint,
     }
 
 
@@ -1597,11 +1616,19 @@ def run_server():
                             rotation_hint_deg=last_rotation_deg, parity_hint=last_parity,
                             center_hint_ra_deg=last_center_ra_deg, center_hint_dec_deg=last_center_dec_deg,
                             scale_hint_arcsec=last_scale_arcsec, distortion_hint=hint)
-            if hint is None:
+            # solve() drops the hint for a frame of another field; that frame starts this
+            # worker's distortion history afresh (its own two-in-a-row for "linear").
+            if not result.get("same_field", True):
+                last_distortion = prev_distortion = None
+            if result.get("distortion_hint_used") is None:
                 since_distortion_check = 0
             since_distortion_check += 1
-            prev_distortion = last_distortion
-            last_distortion = result["summary"].get("distortion_order", 0)
+            # A frame with too few matched stars to fit distortion (thin cloud, a sparse
+            # field) decided nothing and is not recorded: before 2026-12-25 its "linear"
+            # counted towards switching distortion off for the frames after it.
+            if result["num_matched"] >= MIN_SIP_STARS:
+                prev_distortion = last_distortion
+                last_distortion = result["summary"].get("distortion_order", 0)
 
             write_wcs_to_file(req["file"], result["wcs"])
             text = format_solution_summary(result)

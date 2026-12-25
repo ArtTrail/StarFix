@@ -118,7 +118,7 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="On fields with optical distortion, positions become much more accurate toward the frame edges. On a C11 comet field the typical error fell from 0.94 to 0.29 pixels, and at the corners of M 15 frames from 2.2 to 0.6 pixels. Near the centre of the frame there is little difference. On fields without measurable distortion the terms are not kept and nothing changes."/>
                 <TextBlock TextWrapping="Wrap"
-                           Text="In a batch, the first frame decides whether distortion is needed and the following frames reuse that decision (checked again every 20 frames), so the extra time is small. A decision of no distortion is reused only after two frames in a row agree, so one poor frame can't switch distortion off for the frames after it."/>
+                           Text="In a batch, the first frame decides whether distortion is needed and the following frames reuse that decision (checked again every 20 frames), so the extra time is small. A decision of no distortion is reused only after two frames in a row agree, so one poor frame can't switch distortion off for the frames after it. A frame of a different target is always checked on its own."/>
                 <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="Which programs read it"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="FluxLab reads distortion terms. VariLab, TransitLab and TOI Factory read only the plain part of the solution — and on a distortion-fitted solution that part on its own is less accurate at the edges than StarFix's normal plain solution. Leave the setting off for files you will measure in those apps."/>
