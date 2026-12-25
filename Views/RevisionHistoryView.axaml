@@ -35,6 +35,8 @@
             <TextBlock TextWrapping="Wrap" Text="• New: Help → Save User Guide as PDF saves a printable PDF copy of the User Guide, with screenshots of the main window, Settings, Batch Solve and Diagnostics, to wherever you choose and opens it."/>
             <TextBlock TextWrapping="Wrap" Text="• New (#22): Help → Support shows how to get help with StarFix: the support email with a Copy button, and a Submit Feedback button for bugs and feature ideas."/>
             <TextBlock TextWrapping="Wrap" Text="• New: Results, the session log and the CSV export show each frame's distortion: SIP order 2 or 3, or linear (no SIP)."/>
+            <TextBlock TextWrapping="Wrap" Text="• Fixed: in a batch, one poor frame could switch distortion off for up to 19 frames after it, leaving them with a less accurate linear fit. Now it takes two frames in a row."/>
+            <TextBlock TextWrapping="Wrap" Text="• Changed: the Solve section says Image instead of FITS file."/>
             <TextBlock TextWrapping="Wrap" Text="• Fixed: Revision History text ran off the right edge of its window instead of wrapping."/>
             <TextBlock TextWrapping="Wrap" Text="• New: Batch Solve now solves several files at once instead of one at a time, which is noticeably faster on large batches. A new Max workers setting (Settings → Batch performance) sets the total CPU budget — leave it on Auto, lower it for very large frames or a low-memory machine, or raise it to use more cores. Single-file solves are unchanged."/>
             <TextBlock TextWrapping="Wrap" Text="• New: drag and drop — drop a FITS file onto the main window to load it for solving, or drop files and folders onto the Batch Solve window to add them to the list."/>

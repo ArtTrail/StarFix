@@ -22,12 +22,12 @@
             </Border>
 
             <StackPanel Spacing="4">
-                <TextBlock Text="FITS file"/>
+                <TextBlock Text="Image"/>
                 <Grid ColumnDefinitions="*,Auto">
-                    <TextBox Grid.Column="0" Text="{Binding FilePath}" Watermark="Choose a FITS file…" IsReadOnly="True"/>
+                    <TextBox Grid.Column="0" Text="{Binding FilePath}" Watermark="Choose an image…" IsReadOnly="True"/>
                     <Button Grid.Column="1" Classes="toolbar" Content="Browse" Click="OnBrowseClick" Margin="6,0,0,0"/>
                 </Grid>
-                <TextBlock Classes="hint" Text="…or drag a FITS file onto this window."/>
+                <TextBlock Classes="hint" Text="…or drag an image onto this window."/>
             </StackPanel>
 
             <StackPanel Spacing="4">

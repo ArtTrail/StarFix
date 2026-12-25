@@ -50,7 +50,7 @@ public partial class SolveView : UserControl
 
         var results = await topLevel.StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
-            Title = "Choose a FITS file",
+            Title = "Choose an image",
             AllowMultiple = false,
             FileTypeFilter = new List<FilePickerFileType>
             {

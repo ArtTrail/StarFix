@@ -1508,6 +1508,24 @@ def _build_json_envelope(result: dict, text: str) -> dict:
     }
 
 
+def _distortion_hint(last, prev, since_check, recheck_every=20):
+    """order_hint for the next frame of a batch worker (see fit_distortion), from the decisions
+    of its last two frames. None = run the full cross-validation.
+
+    "SIP order N" is carried forward after one frame. "Linear" only after two frames in a row:
+    one weak frame (few matched stars, where SIP can't prove itself) must not lock the worker
+    into linear fits. Measured 2026-12-24 on 102 HD 260655 frames: carrying a single linear
+    decision left 15-20 frames linear at mean RMS 1.3 px; checking again after it, 1 frame
+    (the weak one) and 1.00 px, at the same batch time. A field that really has no distortion
+    still skips the check on 18 of every 20 frames.
+    """
+    if last is None or since_check >= recheck_every:
+        return None
+    if last > 0:
+        return last
+    return 0 if prev == 0 else None
+
+
 def run_server():
     """Persistent batch mode for StarFix's BatchSolverSession (Services/BatchSolverSession.cs):
     reads one JSON request per line from stdin ({"file","ra","dec","radius"}), solves it,
@@ -1549,9 +1567,10 @@ def run_server():
     last_center_ra_deg = None
     last_center_dec_deg = None
     last_scale_arcsec = None
-    # Distortion decision of the previous frame (see fit_distortion's order_hint); re-checked
-    # with full cross-validation every 20 frames in case conditions change.
+    # Distortion decisions of the last two frames (see _distortion_hint); re-checked with full
+    # cross-validation every 20 frames in case conditions change.
     last_distortion = None
+    prev_distortion = None
     since_distortion_check = 0
 
     for line in sys.stdin:
@@ -1573,7 +1592,7 @@ def run_server():
                 last_center_ra_deg = seed.get("center_ra_deg")
                 last_center_dec_deg = seed.get("center_dec_deg")
                 last_scale_arcsec = seed.get("pixel_scale_arcsec")
-            hint = last_distortion if since_distortion_check < 20 else None
+            hint = _distortion_hint(last_distortion, prev_distortion, since_distortion_check)
             result = solve(req["file"], ra, dec, float(req["radius"]),
                             rotation_hint_deg=last_rotation_deg, parity_hint=last_parity,
                             center_hint_ra_deg=last_center_ra_deg, center_hint_dec_deg=last_center_dec_deg,
@@ -1581,6 +1600,7 @@ def run_server():
             if hint is None:
                 since_distortion_check = 0
             since_distortion_check += 1
+            prev_distortion = last_distortion
             last_distortion = result["summary"].get("distortion_order", 0)
 
             write_wcs_to_file(req["file"], result["wcs"])
