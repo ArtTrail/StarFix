@@ -292,6 +292,9 @@ def find_transform_race_interleaved(fwhm_candidates, detect_fn, match_cap_candid
 
     max_workers = max_workers or _apply_race_cap_env(max(
         1, min(len(fwhm_candidates) * (1 + len(match_cap_candidates)), os.cpu_count() or 4, 8)))
+    # One line per full solve in the session log (StarFix logs the solver's stderr), so the CPU
+    # budget split between batch workers can be checked.
+    print(f"[race] {max_workers} workers", file=sys.stderr, flush=True)
 
     handles = {}
     detected_by_fwhm = {}
@@ -436,7 +439,11 @@ def _catalog_stars(ra_hint, dec_hint, cone_radius_deg, max_stars, obs_epoch):
 
 def parse_obs_epoch(header):
     """Return the observation epoch as a decimal year, or None if no usable
-    date field is present.
+    date field is present. A date it can't read gives None too (no proper-motion
+    correction, a few milliarcseconds), never a failed solve: the FITS Standard
+    4.0 section 4.4.2.1 still allows the pre-2000 'DD/MM/YY' form in old files,
+    which astropy's Time rejects ("Input values did not match any of the
+    formats", checked 2026-12-25 with astropy 6.1.7).
 
     MObs headers append a timezone offset to DATE-OBS (e.g. "...-0700"),
     which astropy.time.Time's ISO parser rejects outright — confirmed
@@ -449,7 +456,16 @@ def parse_obs_epoch(header):
     date_str = header.get("UT-OBS") or header.get("DATE-OBS")
     if not date_str:
         return None
+    try:
+        return _parse_obs_epoch(str(date_str).strip())
+    except Exception as e:
+        print(f"Observation date {date_str!r} not readable ({str(e).splitlines()[0]}); solving without proper motion.",
+              file=sys.stderr, flush=True)
+        return None
 
+
+def _parse_obs_epoch(date_str):
+    """parse_obs_epoch's parsing; raises on a date it can't read."""
     m = _TZ_OFFSET_RE.match(date_str)
     if not m:
         return Time(date_str).decimalyear
@@ -1396,7 +1412,12 @@ def write_wcs_to_file(filepath: str, wcs):
     shell would silently "succeed" while never actually recording the solve anywhere a
     reader would look.
     """
-    with fits.open(filepath, mode="update") as hdul:
+    hdul = fits.open(filepath, mode="update", memmap=False)
+    try:
+        # Every HDU is located before the header changes: astropy finds the next HDU from the
+        # current header's size, so locating it after a header grew read from the wrong place
+        # ("Header missing END card").
+        hdul.readall()
         idx = _find_image_hdu_index(hdul)
         if idx < 0:
             raise ValueError(f"No 2D image data found in {filepath}")
@@ -1407,7 +1428,40 @@ def write_wcs_to_file(filepath: str, wcs):
         header["PLTSOLVD"] = (True, "StarFix plate solution")
         stamp = Time.now().utc.isot[:19]
         header.add_history(f"StarFix solve {stamp}Z" + (": replaced previous WCS" if replaced else ""))
-        hdul.flush()
+        if not hdul._wasresized():
+            hdul.close()            # the header fits its blocks: rewritten in place
+            return
+        _write_resized(hdul, filepath)
+    except BaseException:
+        if not hdul._file.closed:
+            hdul._file.close()      # don't let close() flush a half-done change
+        raise
+
+
+def _write_resized(hdul, filepath):
+    """The header no longer fits its blocks, so the whole file has to be rewritten. astropy's
+    own flush (astropy 6.1.7 HDUList._flush_resize) writes a temporary file, then
+    `os.remove(self._file.name)` and `os.rename(name, old_name)`: a solver killed between
+    those two lines (Cancel in Batch Solve kills it at once) leaves the frame only under the
+    temporary name. Here the new file is written completely first and then swapped in with
+    os.replace, a single rename over the original, so at every moment the frame exists under
+    its own name, old or new. The HDUs are copied the way astropy's flush copies them
+    (_writeto(inplace=True, copy=True)), so compressed tiles stay byte-identical (#19)."""
+    tmp = filepath + ".starfix-tmp"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    try:
+        with fits.HDUList.fromfile(tmp, mode="append") as out:
+            for hdu in hdul:
+                hdu._writeto(out._file, inplace=True, copy=True)
+        mode = os.stat(filepath).st_mode
+        hdul._file.close()          # Windows can't replace an open file; close() then skips its flush
+        hdul.close()
+        os.replace(tmp, filepath)
+        os.chmod(filepath, mode)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 # Issue #15: every keyword that describes the image's celestial WCS (or distortion on top of
@@ -1493,6 +1547,40 @@ def _sip_cards(wcs):
     return cards
 
 
+def header_angle_deg(value, hours):
+    """A header RA (hours=True) or DEC value in degrees, or None. Takes a number, a numeric
+    string, or a sexagesimal string with spaces or colons ('05 34 31.94', '+22:00:52.2'): a
+    sexagesimal RA is in hours by convention (FITS WCS Paper II and every catalog), a
+    sexagesimal DEC in degrees, with a decimal point or comma. NINA and MObs write decimal
+    degrees (checked 2026-12-25). Out of range (RA 0-360, DEC -90..90) gives None. The same rule
+    as the app's AngleParseService."""
+    def in_range(v):
+        return v if (0.0 <= v < 360.0 if hours else -90.0 <= v <= 90.0) else None
+
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return in_range(float(value))
+    text = str(value).strip()
+    try:
+        return in_range(float(text))
+    except ValueError:
+        pass
+    parts = re.split(r"[\s:]+", text)
+    if not 2 <= len(parts) <= 3:
+        return None
+    try:
+        sign = -1.0 if parts[0].startswith("-") else 1.0
+        nums = [abs(float(x.replace(",", ".").rstrip("."))) if i == 0 else float(x.replace(",", ".").rstrip("."))
+                for i, x in enumerate(parts)]
+    except ValueError:
+        return None
+    if any(x < 0 for x in nums[1:]) or any(x >= 60 for x in nums[1:]):
+        return None
+    v = sign * (nums[0] + sum(x / 60.0 ** (i + 1) for i, x in enumerate(nums[1:])))
+    return in_range(v * 15.0 if hours else v)
+
+
 def _resolve_ra_dec(filepath: str, ra: float, dec: float):
     """Returns (ra, dec) as floats, falling back to the file's own RA/DEC header
     keywords when either is not given. Raises ValueError if neither is available —
@@ -1507,10 +1595,12 @@ def _resolve_ra_dec(filepath: str, ra: float, dec: float):
         with fits.open(filepath) as hdul:
             idx = _find_image_hdu_index(hdul)
             header = hdul[idx].header if idx >= 0 else hdul[0].header
-            ra = ra if ra is not None else header.get("RA", hdul[0].header.get("RA"))
-            dec = dec if dec is not None else header.get("DEC", hdul[0].header.get("DEC"))
+            if ra is None:
+                ra = header_angle_deg(header.get("RA", hdul[0].header.get("RA")), hours=True)
+            if dec is None:
+                dec = header_angle_deg(header.get("DEC", hdul[0].header.get("DEC")), hours=False)
         if ra is None or dec is None:
-            raise ValueError("No RA/Dec hint given and none found in header (RA/DEC keywords).")
+            raise ValueError("No RA/Dec hint given and none readable in the header (RA/DEC keywords).")
     return float(ra), float(dec)
 
 
@@ -1591,6 +1681,7 @@ def run_server():
     last_distortion = None
     prev_distortion = None
     since_distortion_check = 0
+    base_race_env = None
 
     for line in sys.stdin:
         line = line.strip()
@@ -1604,6 +1695,17 @@ def run_server():
             # solve for its own first frame. Used only before this process has solved anything
             # itself; solve() still skips it if it's a different target, and its quality gates
             # reject it (falling back to a full solve) if it doesn't fit this frame.
+            # Race width for this request only (BatchSolveService gives the shared first frame
+            # the whole CPU budget; every later request uses the width the process started
+            # with). _apply_race_cap_env reads the variable at each solve.
+            if base_race_env is None:
+                base_race_env = os.environ.get("STARFIX_RACE_MAX_WORKERS", "")
+            if req.get("race_workers"):
+                os.environ["STARFIX_RACE_MAX_WORKERS"] = str(int(req["race_workers"]))
+            elif base_race_env:
+                os.environ["STARFIX_RACE_MAX_WORKERS"] = base_race_env
+            else:
+                os.environ.pop("STARFIX_RACE_MAX_WORKERS", None)
             seed = req.get("seed")
             if seed and last_rotation_deg is None:
                 last_rotation_deg = seed.get("rotation_deg")

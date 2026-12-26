@@ -21,6 +21,9 @@ public static class FitsHeaderService
         public double? GetDouble(string keyword)
             => NumericParseService.TryParse(Get(keyword), out var d) ? d : null;
 
+        /// <summary>RA (hours: true) or DEC in degrees, decimal or sexagesimal (AngleParseService).</summary>
+        public double? GetAngleDeg(string keyword, bool hours) => AngleParseService.Parse(Get(keyword), hours);
+
         public int? GetInt(string keyword)
             => int.TryParse(Get(keyword), out var i) ? i : null;
 

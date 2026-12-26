@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
@@ -81,9 +82,11 @@ public class BatchSolverSession : IDisposable
     /// <param name="seed">Optional starting solution (another frame's solved summary) for a
     /// session that hasn't solved anything yet — see BatchSolveService. Ignored by the solver
     /// once this session has its own previous solve.</param>
+    /// <param name="raceWorkers">Race width for this request only (0 = the width the process
+    /// was started with). BatchSolveService gives the shared first frame the whole budget.</param>
     public Task<SolveOutcome> SolveOneAsync(
         string sourcePath, double? ra, double? dec, double radiusDeg, bool overwriteExisting, CancellationToken ct,
-        SolveSummary? seed = null)
+        SolveSummary? seed = null, int raceWorkers = 0)
     {
         if (_process is null || _process.HasExited)
             throw new InvalidOperationException("BatchSolverSession is not running — call Start() first.");
@@ -91,29 +94,30 @@ public class BatchSolverSession : IDisposable
         ct.ThrowIfCancellationRequested();
         // A failed solve's new-file copy is deleted (see SolveWithCopyCleanupAsync).
         return PlateSolveService.SolveWithCopyCleanupAsync(sourcePath, overwriteExisting,
-            targetPath => SolveTargetAsync(sourcePath, targetPath, radiusDeg, ra, dec, overwriteExisting, ct, seed));
+            targetPath => SolveTargetAsync(sourcePath, targetPath, radiusDeg, ra, dec, overwriteExisting, ct, seed, raceWorkers));
     }
 
     private async Task<SolveOutcome> SolveTargetAsync(
         string sourcePath, string targetPath, double radiusDeg, double? ra, double? dec,
-        bool overwriteExisting, CancellationToken ct, SolveSummary? seed)
+        bool overwriteExisting, CancellationToken ct, SolveSummary? seed, int raceWorkers)
     {
         var process = _process ?? throw new InvalidOperationException("BatchSolverSession is not running — call Start() first.");
         await _lock.WaitAsync(ct);
         try
         {
-            object request = seed is null
-                ? new { file = targetPath, ra, dec, radius = radiusDeg }
-                : new
+            var request = new Dictionary<string, object?>
+            {
+                ["file"] = targetPath, ["ra"] = ra, ["dec"] = dec, ["radius"] = radiusDeg,
+            };
+            if (seed is not null)
+                request["seed"] = new
                 {
-                    file = targetPath, ra, dec, radius = radiusDeg,
-                    seed = new
-                    {
-                        rotation_deg = seed.RotationDeg, parity = seed.Parity,
-                        center_ra_deg = seed.CenterRaDeg, center_dec_deg = seed.CenterDecDeg,
-                        pixel_scale_arcsec = seed.PixelScaleArcsec,
-                    },
+                    rotation_deg = seed.RotationDeg, parity = seed.Parity,
+                    center_ra_deg = seed.CenterRaDeg, center_dec_deg = seed.CenterDecDeg,
+                    pixel_scale_arcsec = seed.PixelScaleArcsec,
                 };
+            if (raceWorkers > 0)
+                request["race_workers"] = raceWorkers;
             await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request));
             await process.StandardInput.FlushAsync();
 

@@ -11,6 +11,7 @@ namespace StarFix.Tests;
 
 /// <summary>Batch Solve end to end through BatchSolveService.RunAsync, the real solve.exe
 /// --server sessions and their stdout reader (Windows CR LF lines), on copies of real frames.</summary>
+[Collection("solver")]
 public class BatchSolveTests
 {
     sealed class Log : IProgress<string>

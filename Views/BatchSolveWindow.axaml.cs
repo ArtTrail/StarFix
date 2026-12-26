@@ -17,6 +17,7 @@ public partial class BatchSolveWindow : Window
         InitializeComponent();
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DropEvent, OnDrop);
+        Closing += OnClosing;
         Opened += (_, _) =>
         {
             if (DataContext is BatchSolveViewModel vm)
@@ -27,6 +28,35 @@ public partial class BatchSolveWindow : Window
                 vm.LogLines.CollectionChanged += OnLogLinesChanged;
             }
         };
+    }
+
+    private bool _closeConfirmed;
+
+    /// <summary>Closing the window while a batch runs used to leave it running with no Cancel
+    /// button anywhere. Now it asks, and stops the batch before the window closes.</summary>
+    private async void OnClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_closeConfirmed || DataContext is not BatchSolveViewModel { IsRunning: true } vm) return;
+        e.Cancel = true;
+        var stop = await ConfirmDialog.ShowAsync(this, "Batch Running",
+            "A batch is still running. Stop it and close the window?", "Keep running", "Stop and close");
+        if (!stop || !vm.IsRunning)
+        {
+            if (stop) { _closeConfirmed = true; Close(); }
+            return;
+        }
+        SessionLogService.Write("[UI] Batch window closed while running: batch cancelled");
+        var stopped = new TaskCompletionSource();
+        void OnChanged(object? s, System.ComponentModel.PropertyChangedEventArgs a)
+        {
+            if (a.PropertyName == nameof(BatchSolveViewModel.IsRunning) && !vm.IsRunning) stopped.TrySetResult();
+        }
+        vm.PropertyChanged += OnChanged;
+        vm.CancelCommand.Execute(null);
+        if (vm.IsRunning) await stopped.Task;
+        vm.PropertyChanged -= OnChanged;
+        _closeConfirmed = true;
+        Close();
     }
 
     // Issue #10: drag files or folders onto the window to add them to the batch list.

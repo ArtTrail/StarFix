@@ -135,8 +135,12 @@ public static class BatchSolveService
         {
             for (int s = 0; s < sessionCount; s++)
             {
+                // Every session starts at its share of the budget. The shared first frame gets the
+                // whole budget as a one-request override (raceWorkers below): starting session 0
+                // with the whole budget kept it for the entire batch, so with 4 workers on 4
+                // cores up to 7 match workers ran at once (code review 2026-12-25).
                 var session = new BatchSolverSession();
-                session.Start(catalogDir, shareFirst && s == 0 ? budget : racePerSession);
+                session.Start(catalogDir, racePerSession);
                 sessions.Add(session);
             }
 
@@ -165,6 +169,7 @@ public static class BatchSolveService
 
             async Task RunSessionFiles(BatchSolverSession session, int sessionIndex, SolveSummary? seed)
             {
+                bool first = true;
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -178,17 +183,46 @@ public static class BatchSolveService
                     try
                     {
                         var header = FitsHeaderService.Read(path);
-                        ra = header?.GetDouble("RA");
-                        dec = header?.GetDouble("DEC");
+                        ra = header?.GetAngleDeg("RA", hours: true);
+                        dec = header?.GetAngleDeg("DEC", hours: false);
                     }
                     catch (Exception ex)
                     {
                         progress.Report($"  ⚠  Could not read header from {name}: {ex.Message}");
                     }
 
+                    // A solver process that died (an earlier file crashed it) is replaced, so the
+                    // rest of this session's files are still solved.
+                    if (!session.IsRunning)
+                    {
+                        progress.Report("  ⚠  A solver process stopped; starting a new one.");
+                        await session.StopAsync();
+                        session = new BatchSolverSession();
+                        session.Start(catalogDir, racePerSession);
+                        lock (sessions) sessions[sessionIndex] = session;
+                    }
+
                     var fileWatch = System.Diagnostics.Stopwatch.StartNew();
-                    var outcome = await session.SolveOneAsync(path, ra, dec, radiusDeg, overwriteExisting, ct, seed);
+                    SolveOutcome outcome;
+                    try
+                    {
+                        outcome = await session.SolveOneAsync(path, ra, dec, radiusDeg, overwriteExisting, ct, seed,
+                            raceWorkers: first && shareFirst && sessionIndex == 0 ? budget : 0);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        // One file's error (locked file, a crashed solver, an unreadable reply)
+                        // is that file's failure; it used to end the whole batch with "Batch
+                        // failed" and drop the file from the report.
+                        SessionLogService.Write($"[Batch] FAILED — {name} — {ex}");
+                        outcome = new SolveOutcome { SourcePath = path, SolvedPath = path, Success = false, ErrorMessage = ex.Message };
+                    }
                     seed = null; // only for this session's first file
+                    first = false;
                     outcome.Elapsed = fileWatch.Elapsed;
                     if (sessionIndex == 0)
                         firstSolution.TrySetResult(outcome.Success ? outcome.Result?.Summary : null);
@@ -217,7 +251,9 @@ public static class BatchSolveService
         }
         finally
         {
-            foreach (var session in sessions)
+            List<BatchSolverSession> toStop;
+            lock (sessions) toStop = sessions.ToList();
+            foreach (var session in toStop)
                 await session.StopAsync();
         }
 

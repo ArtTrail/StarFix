@@ -18,7 +18,7 @@
             <Border Background="{StaticResource BrushBg}" CornerRadius="4" Padding="10,8"
                     IsVisible="{Binding !IsCatalogInstalled}">
                 <TextBlock Classes="warn" TextWrapping="Wrap"
-                           Text="Gaia catalog not installed. Use Tools → Download Gaia Catalog first."/>
+                           Text="{Binding CatalogWarning}"/>
             </Border>
 
             <StackPanel Spacing="4">
@@ -31,13 +31,13 @@
             </StackPanel>
 
             <StackPanel Spacing="4">
-                <TextBlock Text="RA hint (deg)" Classes="hint"/>
-                <TextBox Text="{Binding RaText}" AutomationProperties.Name="RA hint (deg)"/>
+                <TextBlock Text="RA hint (degrees, or h m s)" Classes="hint"/>
+                <TextBox Text="{Binding RaText}" Watermark="150.25 or 10 01 00" AutomationProperties.Name="RA hint (degrees, or h m s)"/>
             </StackPanel>
 
             <StackPanel Spacing="4">
-                <TextBlock Text="Dec hint (deg)" Classes="hint"/>
-                <TextBox Text="{Binding DecText}" AutomationProperties.Name="Dec hint (deg)"/>
+                <TextBlock Text="Dec hint (degrees, or d m s)" Classes="hint"/>
+                <TextBox Text="{Binding DecText}" Watermark="+20.25 or +20 15 00" AutomationProperties.Name="Dec hint (degrees, or d m s)"/>
             </StackPanel>
 
             <StackPanel Spacing="4">

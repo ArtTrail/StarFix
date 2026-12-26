@@ -61,11 +61,11 @@ class TempDir:
         shutil.rmtree(self.path, ignore_errors=True)
 
 
-def run_server(requests, sip=False):
+def run_server(requests, sip=False, env_extra=None, with_stderr=False):
     """Feeds the requests to one `solve.py --server` process, returns the parsed responses.
     Reads stdout in binary and splits on \\n so Windows CR LF line endings reach the parser
     exactly as they reach StarFix's StreamReader.ReadLineAsync."""
-    env = dict(os.environ, STARFIX_SIP="1" if sip else "0")
+    env = dict(os.environ, STARFIX_SIP="1" if sip else "0", **(env_extra or {}))
     payload = "".join(json.dumps(r) + "\n" for r in requests).encode()
     p = subprocess.run([sys.executable, SOLVER, "--server"], input=payload,
                        capture_output=True, env=env, timeout=900)
@@ -73,4 +73,5 @@ def run_server(requests, sip=False):
     if len(lines) != len(requests):
         raise AssertionError(f"{len(requests)} requests, {len(lines)} responses; stderr:\n"
                              + p.stderr.decode(errors="replace")[-3000:])
-    return [json.loads(l) for l in lines]
+    out = [json.loads(l) for l in lines]
+    return (out, p.stderr.decode(errors="replace")) if with_stderr else out

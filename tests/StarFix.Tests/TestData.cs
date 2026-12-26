@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace StarFix.Tests;
@@ -11,6 +12,8 @@ namespace StarFix.Tests;
 ///   STARFIX_TEST_HD260655     HD 260655 2026-12-16 SR NINA lights
 ///   STARFIX_TEST_CALIB        NINA master calibration frames (master_bias_*, master_dark_*,
 ///                             master_flat_*; IMAGETYP 'BIAS' / 'DARK' / 'FLAT')
+///   STARFIX_TEST_M15          M 15 2026-10-29 calibrated frames *_CAL_WCS.fits
+///   STARFIX_TEST_ASTAP        folder holding astap_cli.exe with its star database
 ///   STARFIX_TEST_MOBS         a MObs night folder: lights (no IMAGETYP), Darks\Dark-C-*.FITS,
 ///                             and a results folder holding MasterDark.fits and
 ///                             working_artifacts\BadPixelMask*.fits</summary>
@@ -24,6 +27,7 @@ public static class TestData
         var dir = Path.Combine(Path.GetTempPath(), "starfix_tests_appdata_" + Environment.ProcessId);
         Directory.CreateDirectory(dir);
         Environment.SetEnvironmentVariable("STARFIX_DATA_DIR", dir);
+        StarFix.Services.SessionLogService.Initialize("tests");
     }
 
     public static string? Dir(string name)
@@ -32,11 +36,33 @@ public static class TestData
         return !string.IsNullOrWhiteSpace(d) && Directory.Exists(d) ? d : null;
     }
 
+    public static string[] Frames(string env, string pattern) =>
+        Directory.GetFiles(Dir(env)!, pattern).OrderBy(f => f).ToArray();
+
+    public static string CopyTo(string dir, string src, string? name = null)
+    {
+        var dst = Path.Combine(dir, name ?? Path.GetFileName(src));
+        File.Copy(src, dst);
+        return dst;
+    }
+
     public static string TempDir()
     {
         var d = Path.Combine(Path.GetTempPath(), "starfix_test_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(d);
         return d;
+    }
+}
+
+/// <summary>[AvaloniaFact] (runs on the headless Avalonia UI thread) that is skipped when any
+/// of the named data folders is not set.</summary>
+[Xunit.Sdk.XunitTestCaseDiscoverer("Avalonia.Headless.XUnit.AvaloniaUIFactDiscoverer", "Avalonia.Headless.XUnit")]
+public sealed class DataAvaloniaFactAttribute : FactAttribute
+{
+    public DataAvaloniaFactAttribute(params string[] envNames)
+    {
+        foreach (var n in envNames)
+            if (TestData.Dir(n) is null) { Skip = $"needs {n}"; break; }
     }
 }
 

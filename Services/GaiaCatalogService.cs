@@ -23,6 +23,22 @@ public record CatalogDownloadResult(int Downloaded, int AlreadyPresent, long Dow
 /// installer). No SDK dependency — raw HttpClient + System.Text.Json.Nodes.</summary>
 public static class GaiaCatalogService
 {
+    /// <summary>HEALPix level 2 (nside 4, nested): 12 x 4^2 = 192 sky pixels, one file each,
+    /// pixel_0000.npz to pixel_0191.npz — the names gaia_catalog_lookup._load_pixel opens
+    /// (f"pixel_{pixel:04d}.npz") and build_catalog.py writes.</summary>
+    public const int PixelCount = 192;
+
+    /// <summary>How many of the 192 pixel files are missing from the folder (all of them when
+    /// the folder isn't set or doesn't exist). An unfinished ".part" download doesn't count.</summary>
+    public static int MissingPixelCount(string? catalogDir)
+    {
+        if (string.IsNullOrWhiteSpace(catalogDir) || !Directory.Exists(catalogDir)) return PixelCount;
+        int missing = 0;
+        for (int p = 0; p < PixelCount; p++)
+            if (!File.Exists(Path.Combine(catalogDir, $"pixel_{p:D4}.npz"))) missing++;
+        return missing;
+    }
+
     private const string ReleaseApiUrl =
         "https://api.github.com/repos/ArtTrail/TransitLab/releases/tags/gaia-catalog-v1";
 

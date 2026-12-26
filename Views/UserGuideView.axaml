@@ -84,7 +84,7 @@
 
                 <TextBlock x:Name="Section1" Classes="h2" Text="1. Solving a single image" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
-                           Text="Click Browse and choose an image (a FITS file). If the file's header already has RA/DEC keywords, they're filled in automatically as the search hint — edit them if you know a better position. Set the search radius to comfortably cover your position uncertainty plus the image's own field of view, then click Solve."/>
+                           Text="Click Browse and choose an image (a FITS file). If the file's header already has RA/DEC keywords, they're filled in automatically as the search hint — edit them if you know a better position. RA and Dec can be typed in degrees (150.25) or sexagesimal, RA in hours (10 01 00) and Dec in degrees (+20 15 00); headers written either way are read too. Set the search radius to comfortably cover your position uncertainty plus the image's own field of view, then click Solve."/>
                 <TextBlock TextWrapping="Wrap"
                            Text="While the solve runs, the line under the Solve button counts up the elapsed time (&quot;Solving… 2.3 s&quot;); when it finishes it shows how long it took. The same time appears at the top of the file's Results card, next to the time it finished."/>
                 <TextBlock TextWrapping="Wrap"
@@ -131,7 +131,7 @@
 
                 <TextBlock x:Name="Section6" Classes="h2" Text="6. The Gaia catalog" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"
-                           Text="StarFix solves against a local, offline copy of the Gaia DR3 catalog (down to magnitude 17) — no internet connection is needed once it's installed. Use Tools → Download Gaia Catalog the first time you run StarFix; it's about 4.2 GB and only needs to be downloaded once."/>
+                           Text="StarFix solves against a local, offline copy of the Gaia DR3 catalog (down to magnitude 17) — no internet connection is needed once it's installed. Use Tools → Download Gaia Catalog the first time you run StarFix; it's about 4.2 GB and only needs to be downloaded once. If a download is cancelled or fails partway, the Solve section says how many of the catalog's 192 files are missing; run the download again and it fetches only those."/>
 
                 <TextBlock x:Name="Section7" Classes="h2" Text="7. Keeping StarFix up to date" Margin="0,16,0,0"/>
                 <TextBlock TextWrapping="Wrap"

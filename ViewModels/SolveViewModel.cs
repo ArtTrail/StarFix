@@ -18,15 +18,20 @@ public partial class SolveViewModel : ViewModelBase
         RefreshCatalogStatus();
     }
 
-    /// <summary>Re-checks whether the Gaia catalog folder actually has files in it — a real
+    /// <summary>Re-checks whether the Gaia catalog folder holds the whole catalog — a real
     /// directory check, not just trusting the cached AppConfig.GaiaCatalogInstalled flag, so a
     /// manually deleted/moved folder is caught too. Call after the catalog download window
-    /// closes (it may have just installed the catalog).</summary>
+    /// closes (it may have just installed the catalog). Every one of the 192 sky pixels must be
+    /// there: one file used to count as installed, so a cancelled or failed download left
+    /// most of the sky without stars, and solves there failed with no reason given.</summary>
     public void RefreshCatalogStatus()
     {
-        var installed = !string.IsNullOrWhiteSpace(_cfg.GaiaCatalogPath)
-            && System.IO.Directory.Exists(_cfg.GaiaCatalogPath)
-            && System.IO.Directory.GetFiles(_cfg.GaiaCatalogPath, "*.npz").Length > 0;
+        var missing = GaiaCatalogService.MissingPixelCount(_cfg.GaiaCatalogPath);
+        var installed = missing == 0;
+        CatalogWarning = missing == GaiaCatalogService.PixelCount
+            ? "Gaia catalog not installed. Use Tools → Download Gaia Catalog first."
+            : $"Gaia catalog incomplete: {missing} of {GaiaCatalogService.PixelCount} files are missing. " +
+              "Use Tools → Download Gaia Catalog to finish it.";
 
         if (installed != _cfg.GaiaCatalogInstalled)
         {
@@ -70,6 +75,7 @@ public partial class SolveViewModel : ViewModelBase
     [ObservableProperty] private string _statusText = "";
     [ObservableProperty] private bool _statusIsError;
     [ObservableProperty] private bool _isCatalogInstalled;
+    [ObservableProperty] private string _catalogWarning = "";
 
     partial void OnFilePathChanged(string value)
     {
@@ -79,8 +85,8 @@ public partial class SolveViewModel : ViewModelBase
         try
         {
             var header = FitsHeaderService.Read(value);
-            var ra  = header.GetDouble("RA");
-            var dec = header.GetDouble("DEC");
+            var ra  = header.GetAngleDeg("RA", hours: true);
+            var dec = header.GetAngleDeg("DEC", hours: false);
             if (ra.HasValue)  RaText  = ra.Value.ToString("F6");
             if (dec.HasValue) DecText = dec.Value.ToString("F6");
         }
@@ -109,6 +115,20 @@ public partial class SolveViewModel : ViewModelBase
             }
         }
 
+        double? ra  = AngleParseService.Parse(RaText, hours: true);
+        double? dec = AngleParseService.Parse(DecText, hours: false);
+        // A typed position that can't be read stops here instead of being dropped quietly
+        // (the solver would then fall back to the header's position without saying so).
+        var bad = (!string.IsNullOrWhiteSpace(RaText) && ra is null) ? "RA"
+                : (!string.IsNullOrWhiteSpace(DecText) && dec is null) ? "Dec" : null;
+        if (bad is not null)
+        {
+            StatusIsError = true;
+            StatusText = bad == "RA"
+                ? $"RA \"{RaText}\" not understood: give degrees (0-360) or hours minutes seconds (10 01 00)."
+                : $"Dec \"{DecText}\" not understood: give degrees (-90 to +90) or degrees minutes seconds (+20 15 00).";
+            return;
+        }
         OnJobStarting?.Invoke();
         IsBusy = true;
         StatusIsError = false;
@@ -121,8 +141,6 @@ public partial class SolveViewModel : ViewModelBase
         timer.Start();
         try
         {
-            double? ra  = NumericParseService.TryParse(RaText, out var raV)  ? raV  : null;
-            double? dec = NumericParseService.TryParse(DecText, out var decV) ? decV : null;
 
             var catalogDir = string.IsNullOrWhiteSpace(_cfg.GaiaCatalogPath) ? null : _cfg.GaiaCatalogPath;
             var outcome = await WarmSolverService.SolveOneAsync(
@@ -137,6 +155,20 @@ public partial class SolveViewModel : ViewModelBase
                 : $"Failed after {took} — {outcome.ErrorMessage}";
 
             OnSolved?.Invoke(outcome);
+        }
+        catch (Exception ex)
+        {
+            // Anything the solve path throws (the file locked by another program when it is
+            // copied or renamed, the solver process dying mid-request) used to escape the
+            // command, and with no handler above it, close StarFix.
+            SessionLogService.Write($"[Solve] FAILED — {System.IO.Path.GetFileName(FilePath)} — {ex}");
+            StatusIsError = true;
+            StatusText = $"Failed after {DurationFormat.Format(stopwatch.Elapsed)} — {ex.Message}";
+            OnSolved?.Invoke(new SolveOutcome
+            {
+                SourcePath = FilePath, SolvedPath = FilePath, Success = false,
+                ErrorMessage = ex.Message, Elapsed = stopwatch.Elapsed,
+            });
         }
         finally
         {

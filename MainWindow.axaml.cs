@@ -53,10 +53,21 @@ public partial class MainWindow : Window
         (Avalonia.Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
     }
 
+    private BatchSolveWindow? _batchWindow;
+
+    /// <summary>One Batch Solve window at a time: a second one could start a second batch over
+    /// the same files while the first is still writing them.</summary>
     private void OpenBatchSolveWindow()
     {
+        if (_batchWindow is not null)
+        {
+            _batchWindow.Activate();
+            return;
+        }
         var vm = new BatchSolveViewModel(Vm.Config) { OnResult = Vm.Results.Add, OnJobStarting = Vm.Results.Clear };
         var win = new BatchSolveWindow { DataContext = vm };
+        win.Closed += (_, _) => _batchWindow = null;
+        _batchWindow = win;
         win.Show(this);
     }
 

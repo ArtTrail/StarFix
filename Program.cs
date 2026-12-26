@@ -298,6 +298,7 @@ class Program
         string E(double v) => v.ToString("E16", ic);
 
         var cmdline = $"\"{Environment.ProcessPath}\" {string.Join(' ', originalArgs)}";
+        var (cdelt1, cdelt2, crota1, crota2) = AstapIniConvention.From(s.Cd1_1, s.Cd1_2, s.Cd2_1, s.Cd2_2);
         var lines = new[]
         {
             "PLTSOLVD=T",
@@ -305,10 +306,10 @@ class Program
             $"CRPIX2= {E(s.Crpix2)}",
             $"CRVAL1= {E(s.CenterRaDeg)}",
             $"CRVAL2= {E(s.CenterDecDeg)}",
-            $"CDELT1= {E(s.PixelScaleXArcsec / 3600.0)}",
-            $"CDELT2= {E(s.PixelScaleYArcsec / 3600.0)}",
-            $"CROTA1= {E(s.RotationDeg)}",
-            $"CROTA2= {E(s.RotationDeg)}",
+            $"CDELT1= {E(cdelt1)}",
+            $"CDELT2= {E(cdelt2)}",
+            $"CROTA1= {E(crota1)}",
+            $"CROTA2= {E(crota2)}",
             $"CD1_1= {E(s.Cd1_1)}",
             $"CD1_2= {E(s.Cd1_2)}",
             $"CD2_1= {E(s.Cd2_1)}",
