@@ -10,7 +10,7 @@
             <!-- Note -->
             <TextBlock Classes="hint"
                        TextWrapping="Wrap"
-                       Text="Reports are submitted to the StarFix GitHub repository and are publicly visible. After submitting, please email your diagnostics log (Tools → Diagnostics → Save Log) to art.trail@icloud.com so the issue can be investigated."/>
+                       Text="Reports are submitted to the StarFix GitHub repository and are publicly visible. After submitting, please email your diagnostics log (Tools → Diagnostics → Save Log) to art.trail@icloud.com so the issue can be investigated. Your email address stays private: it is not part of the public report."/>
 
             <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
 
@@ -38,14 +38,6 @@
                          AcceptsReturn="True"
                          TextWrapping="Wrap"
                          Height="120"
-                         IsEnabled="{Binding !IsSubmitted}"/>
-            </StackPanel>
-
-            <!-- Email -->
-            <StackPanel Spacing="4">
-                <TextBlock Text="Contact email  *" FontWeight="SemiBold"/>
-                <TextBox Text="{Binding Email}"
-                         Watermark="your@email.com"
                          IsEnabled="{Binding !IsSubmitted}"/>
             </StackPanel>
 

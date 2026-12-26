@@ -35,7 +35,7 @@ public static class BugReportService
 
     public static async Task SubmitAsync(
         string type, string summary, string description,
-        string email, string version, string os,
+        string version, string os,
         string githubUser = "",
         CancellationToken ct = default)
     {
@@ -45,7 +45,6 @@ public static class BugReportService
             type,
             summary,
             description,
-            email,
             version,
             os,
             github_user = githubUser,

@@ -47,6 +47,7 @@
             <TextBlock TextWrapping="Wrap" Text="• Fixed: a header RA or DEC written in sexagesimal (05 34 31.94) was read as a huge number, and the RA and Dec fields accept that form too."/>
             <TextBlock TextWrapping="Wrap" Text="• Fixed: an observation date in a form StarFix can't read failed the solve. It now only skips the small proper-motion correction."/>
             <TextBlock TextWrapping="Wrap" Text="• Fixed: the .ini file written in ASTAP-compatible mode gave CDELT and CROTA in a different convention from ASTAP's, 180° off for a mirrored image."/>
+            <TextBlock TextWrapping="Wrap" Text="• Changed: Submit Feedback no longer asks for your email address, which was shown in the public GitHub issue. Email your diagnostics log to the support address instead; your address stays private."/>
             <TextBlock TextWrapping="Wrap" Text="• Changed: the Solve section says Image instead of FITS file."/>
             <TextBlock TextWrapping="Wrap" Text="• Fixed: Revision History text ran off the right edge of its window instead of wrapping."/>
             <TextBlock TextWrapping="Wrap" Text="• New: Batch Solve now solves several files at once instead of one at a time, which is noticeably faster on large batches. A new Max workers setting (Settings → Batch performance) sets the total CPU budget — leave it on Auto, lower it for very large frames or a low-memory machine, or raise it to use more cores. Single-file solves are unchanged."/>

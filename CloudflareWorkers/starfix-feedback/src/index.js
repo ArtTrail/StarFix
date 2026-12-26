@@ -35,8 +35,14 @@ export default {
     // .trim() guards against trailing-whitespace artifacts from however a secret was set
     // (confirmed directly: piping a string into `wrangler secret put` via PowerShell added
     // a trailing newline to the stored value even after routing through a temp file).
+    // An unset CLIENT_TOKEN secret must not let an empty header through (code review
+    // 2026-12-25: "" === "" accepted every request).
+    const expected = (env.CLIENT_TOKEN || "").trim();
+    if (!expected) {
+      return new Response("Not configured", { status: 503 });
+    }
     const received = (request.headers.get("X-Client-Token") || "").trim();
-    if (received !== (env.CLIENT_TOKEN || "").trim()) {
+    if (received !== expected) {
       return new Response("Forbidden", { status: 403 });
     }
 
@@ -47,7 +53,19 @@ export default {
       return jsonResponse({ ok: false, error: "Invalid JSON body" }, 400);
     }
 
-    const { repo, type, summary, description, email, version, os, github_user } = payload;
+    if (!payload || typeof payload !== "object") {
+      return jsonResponse({ ok: false, error: "Invalid JSON body" }, 400);
+    }
+    // Every field is text or absent; anything else is refused rather than crashing below.
+    // `email` is still accepted from older app versions but never used: issues are public,
+    // so a contact address must not be written into one (code review 2026-12-25).
+    const fields = ["repo", "type", "summary", "description", "email", "version", "os", "github_user"];
+    for (const f of fields) {
+      if (payload[f] !== undefined && payload[f] !== null && typeof payload[f] !== "string") {
+        return jsonResponse({ ok: false, error: `Field "${f}" must be text` }, 400);
+      }
+    }
+    const { repo, type, summary, description, version, os, github_user } = payload;
 
     if (!REPO_ALLOWLIST.includes(repo)) {
       return jsonResponse({ ok: false, error: `Unknown repo "${repo}"` }, 400);
@@ -65,10 +83,9 @@ export default {
     // this label to notify on user feedback while still ignoring the owner's own issues.
     const kindLabel = isBug ? "bug" : "enhancement";
     const labels = [kindLabel, "feedback"];
-    const title = summary && summary.trim() ? `${prefix} ${summary.trim()}` : `${prefix} User Report`;
+    const title = summary && summary.trim() ? `${prefix} ${noMentions(summary.trim())}` : `${prefix} User Report`;
 
     let body = `**Type:** ${type}\n**Version:** ${version}\n**OS:** ${os}\n`;
-    if (email && email.trim()) body += `**Contact:** ${email.trim()}\n`;
     // Optional GitHub username → @mention, so the submitter is subscribed to the issue and
     // gets notified when it's updated or closed. Strip a leading "@" and validate against
     // GitHub's username rules (alphanumeric/hyphen, no leading/trailing/double hyphen, ≤39);
@@ -78,7 +95,7 @@ export default {
     if (/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(ghUser)) {
       body += `**Reported by:** @${ghUser}\n`;
     }
-    body += `\n**Description:**\n${description.trim()}\n`;
+    body += `\n**Description:**\n${noMentions(description.trim())}\n`;
 
     const ghResponse = await fetch(
       `https://api.github.com/repos/${REPO_OWNER}/${repo}/issues`,
@@ -104,6 +121,14 @@ export default {
     return jsonResponse({ ok: true, url: issue.html_url });
   },
 };
+
+// "@name" in the user's own text would notify that GitHub account from the owner's token.
+// Inside a code span GitHub renders it as plain code, not a mention (checked 2026-12-25 with
+// GitHub's markdown API: `@octocat` -> <code>@octocat</code>, no user-mention link). An email
+// address (name@example.com) is left alone: GitHub doesn't treat it as a mention either.
+export function noMentions(text) {
+  return text.replace(/(^|[^\w`])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/g, "$1`@$2`");
+}
 
 function jsonResponse(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
