@@ -145,6 +145,10 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="Enough stars were detected, but no consistent geometric match to the catalog could be found. The message includes the actual detected/catalog star counts for the attempt that produced it — a low detected count points toward thin cloud, haze, or a short/underexposed frame; a healthy detected count that still fails points toward a crowded field, star trailing (poor tracking), or a position hint too far from the frame's true center."/>
 
+                <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="&quot;Match rejected: fit RMS N px over 4.0 px&quot; or &quot;Match rejected: N stars, mirrored&quot;"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="A pattern of stars matched, but a position fitted from it misses the stars by more than 4 pixels on average, so it is a chance match, not the real field. StarFix reports it as a failure rather than write a wrong position into the file. Correct solves fit to under 3 pixels. Usually the position hint is too far off, or the field is crowded with few of its stars in the catalog. Mirror-image frames (either orientation) are handled and are not a cause."/>
+
                 <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="&quot;Only N stars detected at fwhm=X&quot;"/>
                 <TextBlock TextWrapping="Wrap"
                            Text="Fewer than 3 stars were found in the frame at every FWHM value tried. Usually thin cloud/haze, a very short exposure, or a genuinely star-poor field."/>

@@ -270,7 +270,8 @@ def find_transform_race(work_items, attempt_timeout_sec=60.0, overall_budget_sec
 
 def find_transform_race_interleaved(fwhm_candidates, detect_fn, match_cap_candidates,
                                      match_catalog_full, attempt_timeout_sec=60.0,
-                                     overall_budget_sec=180.0, max_workers=None):
+                                     overall_budget_sec=180.0, max_workers=None, accept_fn=None,
+                                     mirrored_first=False):
     """Like find_transform_race, but detection for each FWHM candidate is submitted to the
     same executor as the match attempts instead of running serially up front. Confirmed
     directly on real data that eager up-front detection for every FWHM candidate (up to
@@ -286,6 +287,25 @@ def find_transform_race_interleaved(fwhm_candidates, detect_fn, match_cap_candid
     Returns (label, transform, matched, detected_by_fwhm) — detected_by_fwhm only contains
     entries for FWHM candidates whose detection actually completed (a winner found early
     means later candidates' detections may never even be looked at).
+
+    label is (fwhm, match_cap, mirrored). astroalign fits rotation, scale and shift only, never
+    a reflection, so a frame whose parity is opposite to the catalog projection's can't match
+    as it is: found 2026-12-25, a left-right mirrored copy of a solvable M 15 or MObs frame
+    failed (MObs: every attempt to the 60 s timeout) or came out wrong. Each detected list is
+    therefore also tried with x negated. The less likely parity's attempts are held back until
+    every FWHM's detection has finished and its likely-parity attempts are queued (the executor
+    runs in submission order): queued per FWHM, a dense field's wrong-parity attempts (up to 60 s
+    each) would sit ahead of the next FWHM's right-parity ones and could use up the budget
+    (code review 2026-12-25). The likely parity is the as-is one, or the mirrored one with
+    mirrored_first (the previous frame of the batch needed them: with one or
+    two race slots, a mirrored frame otherwise waits 39-49 s for the as-is attempts to fail,
+    measured 2026-12-25 on mirrored M 15 copies).
+    For a mirrored winner the matched source points are in that negated frame: the caller
+    negates x back.
+
+    accept_fn(label, transform, matched), if given, checks a successful match before it wins
+    (returns its value, which becomes the race's result, or raises to reject it): a chance
+    astroalign match in a dense field must not stop the race.
     """
     if not fwhm_candidates:
         raise RuntimeError("No candidates to try.")
@@ -301,6 +321,25 @@ def find_transform_race_interleaved(fwhm_candidates, detect_fn, match_cap_candid
     winner = None
     last_error = None
     stop_event = threading.Event()
+    likely = True if mirrored_first else False
+    # STARFIX_MIRROR=0 leaves the mirrored attempts out (tests of the RMS gate).
+    try_both = os.environ.get("STARFIX_MIRROR", "1") != "0"
+    deferred = []          # the less likely parity's items, submitted after the last detection
+    detections_left = len(fwhm_candidates)
+
+    def _items(candidate_fwhm, detected_xy, mirrored):
+        for match_cap in match_cap_candidates:
+            match_detected = detected_xy[:match_cap]
+            if mirrored:
+                match_detected = match_detected * np.array([-1.0, 1.0])
+            match_catalog = match_catalog_full[:match_cap]
+            control_points = max(len(match_detected), len(match_catalog))
+            label = (candidate_fwhm, match_cap, mirrored)
+            yield (match_detected, match_catalog, control_points, label)
+
+    def _submit(item):
+        key = ("match",) + item[3]
+        pending.add(ex.submit(_run_one_race_attempt, item, attempt_timeout_sec, handles, key, stop_event))
 
     def _detect_unless_stopped(fwhm):
         if stop_event.is_set():
@@ -322,24 +361,24 @@ def find_transform_race_interleaved(fwhm_candidates, detect_fn, match_cap_candid
             for fut in done:
                 if fut in detect_futures:
                     candidate_fwhm = detect_futures[fut]
+                    detections_left -= 1
                     try:
                         detected, detected_xy = fut.result()
+                        detected_by_fwhm[candidate_fwhm] = (detected, detected_xy)
+                        for item in _items(candidate_fwhm, detected_xy, likely):
+                            _submit(item)
+                        if try_both:
+                            deferred.extend(_items(candidate_fwhm, detected_xy, not likely))
                     except Exception as e:
                         last_error = e
-                        continue
-                    detected_by_fwhm[candidate_fwhm] = (detected, detected_xy)
-                    for match_cap in match_cap_candidates:
-                        match_detected = detected_xy[:match_cap]
-                        match_catalog = match_catalog_full[:match_cap]
-                        control_points = max(len(match_detected), len(match_catalog))
-                        label = (candidate_fwhm, match_cap)
-                        item = (match_detected, match_catalog, control_points, label)
-                        key = ("match", candidate_fwhm, match_cap)
-                        mf = ex.submit(_run_one_race_attempt, item, attempt_timeout_sec, handles, key, stop_event)
-                        pending.add(mf)
+                    if detections_left == 0:
+                        for item in deferred:
+                            _submit(item)
+                        deferred.clear()
                 else:
                     try:
-                        winner = fut.result()
+                        result = fut.result()
+                        winner = accept_fn(*result) if accept_fn is not None else result
                         break
                     except Exception as e:
                         last_error = e
@@ -360,6 +399,8 @@ def find_transform_race_interleaved(fwhm_candidates, detect_fn, match_cap_candid
 
     if winner is None:
         raise last_error or RuntimeError("No successful match found among candidates.")
+    if accept_fn is not None:
+        return winner, detected_by_fwhm
     label, transform, matched = winner
     return label, transform, matched, detected_by_fwhm
 
@@ -717,6 +758,13 @@ def _fit_sip_inverse(wcs, naxis1, naxis2, degree):
 # Fewer matched stars than this and fit_distortion fits no distortion at all: that frame says
 # nothing about the optics, so a batch worker doesn't record it as a decision (run_server).
 MIN_SIP_STARS = 25
+# A full solve whose linear fit is worse than this is a wrong match, not a poor frame.
+# Measured 2026-12-25 on real frames, before SIP. Correct full solves 0.18-2.76 px (HD 260655
+# sparse C11 2.21-2.76, M 15 1.28-2.44, MObs 0.18-0.68); correct seeded solves peak at 2.95
+# (try_header_seeded_wcs). Wrong matches: refined by refine_wcs 4.75-5.64 px (19-52 stars,
+# M 15 mirrored copy without the mirrored attempts), seeded 4.5-5.0 px, unrefined 22-11299 px.
+FULL_SOLVE_MAX_RMS_PX = 4.0
+MIRRORED_MIN_UNREFINED = 8
 
 
 def fit_distortion(wcs_linear, world, xy, naxis1, naxis2, min_gain=0.05, order_hint=None):
@@ -740,6 +788,7 @@ def fit_distortion(wcs_linear, world, xy, naxis1, naxis2, min_gain=0.05, order_h
     this frame's own order (by its star count), kept only if it beats the linear fit's own
     residuals by min_gain. The hint's order is not a ceiling: a frame with 25-59 stars decides
     order 2 only because it has too few stars for order 3, not because the optics need less.
+    A frame that could take a higher order than the hint is cross-validated, as without a hint.
     """
     n = len(xy)
     if n >= 60:
@@ -748,7 +797,10 @@ def fit_distortion(wcs_linear, world, xy, naxis1, naxis2, min_gain=0.05, order_h
         degree = 2
     else:
         return wcs_linear, None, 0
-    if order_hint is not None:
+    # Above the hinted order the shortcut's in-sample check isn't enough: order 3's 14 extra
+    # coefficients lower the residuals of 60-80 stars by ~5% from noise alone (code review
+    # 2026-12-25), so such a frame gets the full cross-validation below.
+    if order_hint is not None and not (0 < order_hint < degree):
         if order_hint == 0:
             return wcs_linear, None, 0
         lx, ly = wcs_linear.world_to_pixel(world)
@@ -1250,49 +1302,80 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
                     "distortion_hint_used": distortion_hint,
                 }
 
-    (fwhm_used, match_cap_used), transform, (src_matched, tgt_matched), detected_by_fwhm = \
+    tree = cKDTree(catalog_xy)
+
+    def _fit_match(label, transform, matched):
+        """WCS from one successful astroalign match; raises if the fit shows it was wrong."""
+        fwhm_used, match_cap_used, mirrored = label
+        src_matched, tgt_matched = matched
+        if mirrored:
+            src_matched = src_matched * np.array([-1.0, 1.0])
+        detected, detected_xy = _detect_for_fwhm(fwhm_used)
+        dist, idx = tree.query(tgt_matched, k=1)
+        if np.any(dist > 1e-6):
+            raise RuntimeError("Matched target points did not map cleanly back to catalog entries.")
+
+        matched_ra = cat_ra[idx]
+        matched_dec = cat_dec[idx]
+        matched_ids = cat_ids[idx]
+
+        # photutils centroids are 0-based, and so is astropy's fit_wcs_from_points (like
+        # world_to_pixel/pixel_to_world; the FITS 1-based CRPIX is handled inside astropy).
+        # Until 2026-12-22 a +1 was added here and in refine_wcs, which shifted every written
+        # WCS by 1 px in x and y: residuals on real C11 frames fell from ~1.95 to ~1.3 px RMS
+        # once removed (M 15, GJ 3470).
+        px = src_matched[:, 0]
+        py = src_matched[:, 1]
+
+        world_coords = SkyCoord(ra=matched_ra, dec=matched_dec, unit="deg", frame="icrs")
+        wcs = fit_wcs_from_points((px, py), world_coords)
+
+        refined_wcs, keep_cat, keep_det = refine_wcs(wcs, all_world, detected_xy)
+
+        refined = keep_cat is not None and len(keep_cat) >= len(idx)
+        if refined:
+            wcs = refined_wcs
+            matched_ids = cat_ids[keep_cat]
+            fit_x, fit_y = wcs.world_to_pixel(all_world[keep_cat])
+            residual_px = np.hypot(fit_x - detected_xy[keep_det, 0], fit_y - detected_xy[keep_det, 1])
+            num_matched = len(keep_cat)
+            fit_world, fit_xy = all_world[keep_cat], detected_xy[keep_det]
+        else:
+            fit_x, fit_y = wcs.world_to_pixel(world_coords)
+            residual_px = np.hypot(fit_x - src_matched[:, 0], fit_y - src_matched[:, 1])
+            num_matched = len(idx)
+            fit_world, fit_xy = world_coords, src_matched
+
+        rms_px = float(np.sqrt(np.mean(residual_px**2)))
+        # Every fit is checked, refined or not: chance matches that refine_wcs grew came back at
+        # 4.75-5.6 px with 19-52 stars (see FULL_SOLVE_MAX_RMS_PX). A distorted field does not
+        # reach this before SIP: refinement keeps only stars within 8 px, and a real M 15 frame
+        # warped with 150 px of barrel distortion at the corners refined to 1.7-2.1 px.
+        if rms_px > FULL_SOLVE_MAX_RMS_PX:
+            raise RuntimeError(f"Match rejected: fit RMS {rms_px:.1f} px over {FULL_SOLVE_MAX_RMS_PX} px "
+                               f"({num_matched} stars, fwhm={fwhm_used:.1f} match_cap={match_cap_used}"
+                               f"{', mirrored' if mirrored else ''})")
+        if not refined:
+            # A few chance pairs fit almost exactly (6 free parameters), so RMS alone can't tell.
+            # The mirrored attempts add chance matches for every frame of the other parity; an
+            # unrefined one needs as many stars as a seeded solve (try_header_seeded_wcs).
+            if mirrored and num_matched < MIRRORED_MIN_UNREFINED:
+                raise RuntimeError(f"Match rejected: {num_matched} stars, mirrored, not confirmed by "
+                                   f"refinement (fwhm={fwhm_used:.1f} match_cap={match_cap_used})")
+        return (fwhm_used, match_cap_used, detected, wcs, matched_ids, num_matched, rms_px, fit_world, fit_xy)
+
+    (fwhm_used, match_cap_used, detected, wcs, matched_ids, num_matched, rms_px, fit_world, fit_xy), _ = \
         find_transform_race_interleaved(
             fwhm_candidates, _detect_for_fwhm, match_cap_candidates, match_catalog_full,
-            attempt_timeout_sec=attempt_timeout_sec, overall_budget_sec=overall_budget_sec)
+            attempt_timeout_sec=attempt_timeout_sec, overall_budget_sec=overall_budget_sec,
+            accept_fn=_fit_match,
+            # Frames whose parity matches the catalog projection as-is are "flipped/mirrored"
+            # in compute_solution_summary's terms (det CD > 0: every C11, MObs frame tested);
+            # the other parity needs the mirrored attempts.
+            # Only for the same field: the GUI's warm server carries the parity from an earlier,
+            # unrelated image, which may come from another camera.
+            mirrored_first=(parity_hint == "normal (not mirrored)" and seed_in_range))
 
-    detected, detected_xy = detected_by_fwhm[fwhm_used]
-
-    tree = cKDTree(catalog_xy)
-    dist, idx = tree.query(tgt_matched, k=1)
-    if np.any(dist > 1e-6):
-        raise RuntimeError("Matched target points did not map cleanly back to catalog entries.")
-
-    matched_ra = cat_ra[idx]
-    matched_dec = cat_dec[idx]
-    matched_ids = cat_ids[idx]
-
-    # photutils centroids are 0-based, and so is astropy's fit_wcs_from_points (like
-    # world_to_pixel/pixel_to_world; the FITS 1-based CRPIX is handled inside astropy).
-    # Until 2026-12-22 a +1 was added here and in refine_wcs, which shifted every written
-    # WCS by 1 px in x and y: residuals on real C11 frames fell from ~1.95 to ~1.3 px RMS
-    # once removed (M 15, GJ 3470).
-    px = src_matched[:, 0]
-    py = src_matched[:, 1]
-
-    world_coords = SkyCoord(ra=matched_ra, dec=matched_dec, unit="deg", frame="icrs")
-    wcs = fit_wcs_from_points((px, py), world_coords)
-
-    refined_wcs, keep_cat, keep_det = refine_wcs(wcs, all_world, detected_xy)
-
-    if keep_cat is not None and len(keep_cat) >= len(idx):
-        wcs = refined_wcs
-        matched_ids = cat_ids[keep_cat]
-        fit_x, fit_y = wcs.world_to_pixel(all_world[keep_cat])
-        residual_px = np.hypot(fit_x - detected_xy[keep_det, 0], fit_y - detected_xy[keep_det, 1])
-        num_matched = len(keep_cat)
-        fit_world, fit_xy = all_world[keep_cat], detected_xy[keep_det]
-    else:
-        fit_x, fit_y = wcs.world_to_pixel(world_coords)
-        residual_px = np.hypot(fit_x - src_matched[:, 0], fit_y - src_matched[:, 1])
-        num_matched = len(idx)
-        fit_world, fit_xy = world_coords, src_matched
-
-    rms_px = float(np.sqrt(np.mean(residual_px**2)))
     wcs, rms_px, full_sip = _maybe_distortion(wcs, rms_px, fit_world, fit_xy, data.shape, distortion_hint)
 
     summary = compute_solution_summary(wcs, header, data.shape[1], data.shape[0], rms_px)

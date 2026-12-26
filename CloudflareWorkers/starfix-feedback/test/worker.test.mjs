@@ -19,6 +19,11 @@ const r = await post({ repo: "StarFix", type: "Bug Report", summary: "hi @someon
 assert.equal(r.status, 200);
 assert.ok(!sent.body.includes("Contact"), "contact line in issue");
 assert.ok(sent.body.includes("me@example.com"), "an address the user typed in the description stays as typed");
-assert.ok(sent.body.includes("`@someuser`") && sent.title.includes("`@someone`"));
-assert.equal(noMentions("@a @b-c x@y.z `@d`"), "`@a` `@b-c` x@y.z `@d`");
+const Z = "\u200B";
+assert.ok(sent.body.includes(`@${Z}someuser`) && sent.title.includes(`@${Z}someone`));
+assert.equal(noMentions("@a @b-c x@y.z `npm i @types/node`"), `@${Z}a @${Z}b-c x@y.z \`npm i @${Z}types/node\``);
+// type, version and os are sender-controlled too (code review 2026-12-25).
+sent = null;
+await post({ repo: "StarFix", type: "@t", description: "d", version: "@v", os: "@o" });
+for (const n of ["t", "v", "o"]) assert.ok(sent.body.includes(`@${Z}${n}`) && !new RegExp(`(^|[^\\w])@${n}`).test(sent.body), n);
 console.log("worker tests passed");

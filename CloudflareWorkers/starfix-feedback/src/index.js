@@ -85,7 +85,7 @@ export default {
     const labels = [kindLabel, "feedback"];
     const title = summary && summary.trim() ? `${prefix} ${noMentions(summary.trim())}` : `${prefix} User Report`;
 
-    let body = `**Type:** ${type}\n**Version:** ${version}\n**OS:** ${os}\n`;
+    let body = `**Type:** ${noMentions(type || "")}\n**Version:** ${noMentions(version || "")}\n**OS:** ${noMentions(os || "")}\n`;
     // Optional GitHub username → @mention, so the submitter is subscribed to the issue and
     // gets notified when it's updated or closed. Strip a leading "@" and validate against
     // GitHub's username rules (alphanumeric/hyphen, no leading/trailing/double hyphen, ≤39);
@@ -122,12 +122,15 @@ export default {
   },
 };
 
-// "@name" in the user's own text would notify that GitHub account from the owner's token.
-// Inside a code span GitHub renders it as plain code, not a mention (checked 2026-12-25 with
-// GitHub's markdown API: `@octocat` -> <code>@octocat</code>, no user-mention link). An email
-// address (name@example.com) is left alone: GitHub doesn't treat it as a mention either.
+// "@name" in any text the sender controls would notify that GitHub account from the owner's
+// token (the client token is in every app's binary, so anyone can send). A zero-width space
+// after the "@" stops it, inside code spans and fences too, and needs no markdown parsing:
+// checked 2026-12-25 with GitHub's markdown API, "@\u200Boctocat" renders as plain text with
+// no user-mention link. ("&#64;octocat" still mentions; wrapping in backticks broke a code
+// span the user had already written, code review 2026-12-25.) name@example.com is left as
+// it is: GitHub doesn't treat an address as a mention.
 export function noMentions(text) {
-  return text.replace(/(^|[^\w`])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/g, "$1`@$2`");
+  return text.replace(/(^|[^\w])@(?=[A-Za-z0-9])/g, "$1@\u200B");
 }
 
 function jsonResponse(obj, status = 200) {
