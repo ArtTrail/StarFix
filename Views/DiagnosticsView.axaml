@@ -4,29 +4,35 @@
              x:DataType="vm:DiagnosticsViewModel"
              x:Class="StarFix.Views.DiagnosticsView">
 
-    <DockPanel Margin="12,10,12,10">
+    <!-- #23: standard dialog layout. The log tools sit at the left of the bottom strip and
+         Close at the bottom right, below a separator; compact margins. -->
+    <DockPanel>
 
-        <StackPanel DockPanel.Dock="Bottom"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    Spacing="8"
-                    Margin="0,8,0,0">
-            <ToggleButton Classes="toolbar"
-                          Content="⏸ Pause"
-                          IsChecked="{Binding IsLogFrozen}"
-                          ToolTip.Tip="Pause auto-scroll so you can read the log"/>
-            <Button Content="Load Previous Log"
-                    Command="{Binding LoadPreviousLogCommand}"
-                    MinWidth="120"
-                    ToolTip.Tip="Open a log file from a previous session"/>
-            <Button Content="Save Log"
-                    Classes="primary"
-                    Command="{Binding SaveLogCommand}"
-                    MinWidth="80"/>
-            <Button Content="Close"
-                    Command="{Binding CloseCommand}"
-                    MinWidth="80"/>
-        </StackPanel>
+        <Border DockPanel.Dock="Bottom" Classes="buttonstrip">
+            <Grid ColumnDefinitions="*,Auto">
+                <WrapPanel Grid.Column="0" Orientation="Horizontal">
+                    <ToggleButton Classes="toolbar"
+                                  Content="⏸ Pause"
+                                  IsChecked="{Binding IsLogFrozen}"
+                                  Margin="0,0,8,0"
+                                  ToolTip.Tip="Pause auto-scroll so you can read the log"/>
+                    <Button Content="Load Previous Log"
+                            Command="{Binding LoadPreviousLogCommand}"
+                            Margin="0,0,8,0"
+                            ToolTip.Tip="Open a log file from a previous session"/>
+                    <Button Content="Save Log"
+                            Command="{Binding SaveLogCommand}"
+                            ToolTip.Tip="Save this log to a file, for example to attach to an email"/>
+                </WrapPanel>
+                <Button Grid.Column="1"
+                        Content="Close"
+                        Command="{Binding CloseCommand}"
+                        Margin="8,0,0,0"
+                        VerticalAlignment="Bottom"/>
+            </Grid>
+        </Border>
+
+    <DockPanel Margin="16,12,16,12">
 
         <TextBlock DockPanel.Dock="Top"
                    Text="{Binding LogTitle}"
@@ -43,12 +49,12 @@
                      Background="Transparent"
                      BorderThickness="0"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     ScrollViewer.VerticalScrollBarVisibility="Auto">
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     ScrollViewer.AllowAutoHide="False">
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <TextBlock Text="{Binding}"
-                                   FontFamily="Consolas,Courier New,monospace"
-                                   FontSize="13"
+                                   Classes="log"
                                    TextWrapping="Wrap"/>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
@@ -62,6 +68,7 @@
             </ListBox>
         </Border>
 
+    </DockPanel>
     </DockPanel>
 
 </UserControl>

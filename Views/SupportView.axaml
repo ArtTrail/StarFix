@@ -3,7 +3,13 @@
              x:Class="StarFix.Views.SupportView">
 
     <!-- #22: Help → Support. Same layout as TransitLab's (#93), without its Exoplanet Watch Slack section. -->
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <!-- #23: an information window: a single Close at the bottom right, below a separator. -->
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="buttonstrip">
+            <Button Content="Close" Click="OnCloseClick" HorizontalAlignment="Right"/>
+        </Border>
+
+    <ScrollViewer Classes="page" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="16,12,16,12" Spacing="6">
 
         <TextBlock Classes="title" Text="Support"/>
@@ -26,4 +32,5 @@
                 ToolTip.Tip="Open the Submit Feedback window"/>
     </StackPanel>
     </ScrollViewer>
+    </DockPanel>
 </UserControl>

@@ -7,36 +7,42 @@
         Width="520" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterOwner">
 
-    <StackPanel Margin="24" Spacing="14">
-
-        <TextBlock Classes="h2" Text="{Binding HeadlineText}" TextWrapping="Wrap"
-                   Classes.err="{Binding IsError}"/>
-
-        <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsProbing}" Height="4"/>
-
-        <StackPanel IsVisible="{Binding IsError}" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Classes="toolbar" Content="Close" Command="{Binding CancelCommand}"/>
-            <Button Classes="primary" Content="Retry" Command="{Binding RetryCommand}"/>
-        </StackPanel>
-
-        <StackPanel IsVisible="{Binding IsConfirmVisible}" Spacing="10">
-            <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap"/>
+    <!-- #23: standard dialog layout. One button strip at the bottom right, below a
+         separator; the buttons shown depend on the step (checking, confirm, downloading,
+         done, error). Compact spacing. -->
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="buttonstrip">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                <Button Classes="toolbar" Content="Cancel" Command="{Binding CancelCommand}"/>
-                <Button Classes="primary" Content="Download" Command="{Binding ConfirmCommand}"/>
+                <!-- Error: Close, then Retry. -->
+                <Button Content="Close" Command="{Binding CancelCommand}" IsVisible="{Binding IsError}"/>
+                <Button Classes="primary" Content="Retry" Command="{Binding RetryCommand}" IsVisible="{Binding IsError}"/>
+                <!-- Confirm: Cancel, then Download. -->
+                <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsConfirmVisible}"/>
+                <Button Classes="primary" Content="Download" Command="{Binding ConfirmCommand}" IsVisible="{Binding IsConfirmVisible}"/>
+                <!-- Checking the server or downloading: Cancel. -->
+                <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsProbing}"/>
+                <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsDownloading}"/>
+                <!-- Done: Close. -->
+                <Button Classes="primary" Content="Close" Command="{Binding CloseCommand}" IsVisible="{Binding IsDone}"/>
             </StackPanel>
-        </StackPanel>
+        </Border>
 
-        <StackPanel IsVisible="{Binding IsDownloading}" Spacing="8">
-            <ProgressBar Value="{Binding ProgressValue}" Maximum="{Binding ProgressMax}" Height="10"/>
-            <TextBlock Classes="hint" Text="{Binding StatusText}" TextWrapping="Wrap"/>
-            <Button Classes="toolbar" Content="Cancel" Command="{Binding CancelCommand}" HorizontalAlignment="Right"/>
-        </StackPanel>
+        <StackPanel Margin="16,12,16,12" Spacing="8">
 
-        <StackPanel IsVisible="{Binding IsDone}" Spacing="10">
-            <TextBlock Classes="ok" Text="{Binding StatusText}" TextWrapping="Wrap"/>
-            <Button Classes="primary" Content="Close" Command="{Binding CloseCommand}" HorizontalAlignment="Right"/>
-        </StackPanel>
+            <TextBlock Classes="h2" Text="{Binding HeadlineText}" TextWrapping="Wrap"
+                       Classes.err="{Binding IsError}"/>
 
-    </StackPanel>
+            <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsProbing}" Height="4"/>
+
+            <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap" IsVisible="{Binding IsConfirmVisible}"/>
+
+            <StackPanel IsVisible="{Binding IsDownloading}" Spacing="8">
+                <ProgressBar Value="{Binding ProgressValue}" Maximum="{Binding ProgressMax}" Height="10"/>
+                <TextBlock Classes="hint" Text="{Binding StatusText}" TextWrapping="Wrap"/>
+            </StackPanel>
+
+            <TextBlock Classes="ok" Text="{Binding StatusText}" TextWrapping="Wrap" IsVisible="{Binding IsDone}"/>
+
+        </StackPanel>
+    </DockPanel>
 </Window>

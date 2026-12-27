@@ -27,8 +27,15 @@
         </Style>
     </UserControl.Styles>
 
-    <ScrollViewer>
-        <StackPanel Spacing="6" Margin="24,20">
+    <!-- #23: an information window: a single Close at the bottom right, below a separator,
+         outside the scrolling area; compact margins; the scroll bar always shows. -->
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="buttonstrip">
+            <Button Content="Close" Click="OnCloseClick" HorizontalAlignment="Right"/>
+        </Border>
+
+    <ScrollViewer Classes="page" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="6" Margin="16,12,16,12">
 
             <TextBlock Classes="h2" Text="v2.0.0  —  2026-12-23"/>
             <TextBlock TextWrapping="Wrap" Text="• New look: a more compact, professional layout, matching FITS Calibrator, TransitLab, VariLab and FluxLab. A cleaner font (Segoe UI), slimmer fields and buttons, quieter grey toolbar buttons with only the main actions in colour, a smaller header banner, tighter spacing and single-spaced logs. Body text stays at 14 and nothing is smaller than 12.5; the User Guide, Revision History and About window keep their large text. Colours and the layout are unchanged."/>
@@ -55,6 +62,7 @@
             <TextBlock TextWrapping="Wrap" Text="• Fixed: a frame could be solved from as few as 7 matched stars, a fit that can be well off away from those stars. A match needs at least 8 stars now; if no other match qualifies, the frame is reported as not solved."/>
             <TextBlock TextWrapping="Wrap" Text="• Changed: the Solve section says Image instead of FITS file."/>
             <TextBlock TextWrapping="Wrap" Text="• Fixed: Revision History text ran off the right edge of its window instead of wrapping."/>
+            <TextBlock TextWrapping="Wrap" Text="• Changed (#23): every window has its buttons in the same place, the standard used across these apps: at the bottom right, below a thin line, and outside any scrolling area, so they always show. Settings ends with Cancel then Save; Submit Feedback with Cancel then Submit Report, and Close once a report is sent; Diagnostics has its log buttons on the left and Close on the right. The User Guide, Revision History, Support and About windows have a Close button. Sub-windows use the compact spacing of the main window, scroll bars stay visible, and windows that grew too small to use (Batch Solve's progress log could shrink to nothing) now have a minimum size. Settings, Submit Feedback and About can be made smaller and then scroll."/>
             <TextBlock TextWrapping="Wrap" Text="• New: Batch Solve now solves several files at once instead of one at a time, which is noticeably faster on large batches. A new Max workers setting (Settings → Batch performance) sets the total CPU budget — leave it on Auto, lower it for very large frames or a low-memory machine, or raise it to use more cores. Single-file solves are unchanged."/>
             <TextBlock TextWrapping="Wrap" Text="• New: drag and drop — drop a FITS file onto the main window to load it for solving, or drop files and folders onto the Batch Solve window to add them to the list."/>
             <TextBlock TextWrapping="Wrap" Text="• New: the Batch Solve progress log now marks each file with a green check for a successful solve and a red ✗ for a failure, so you can see at a glance how a run went."/>
@@ -119,5 +127,6 @@
 
         </StackPanel>
     </ScrollViewer>
+    </DockPanel>
 
 </UserControl>

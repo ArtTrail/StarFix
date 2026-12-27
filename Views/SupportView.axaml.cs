@@ -26,4 +26,7 @@ public partial class SupportView : UserControl
         await Task.Delay(2000);
         Dispatcher.UIThread.Post(() => CopiedText.IsVisible = false);
     }
+
+    /// <summary>#23: the window's Close button.</summary>
+    private void OnCloseClick(object? sender, RoutedEventArgs e) => (TopLevel.GetTopLevel(this) as Window)?.Close();
 }

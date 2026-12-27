@@ -4,8 +4,27 @@
              x:Class="StarFix.Views.BugReportView"
              x:DataType="vm:BugReportViewModel">
 
-    <Border Padding="28,22,28,22">
-        <StackPanel Spacing="14">
+    <!-- #23: standard dialog layout. Cancel then Submit Report at the bottom right, below a
+         separator and outside the scrolling area; after a report is sent, Close. -->
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="buttonstrip">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                <Button Content="Cancel"
+                        Command="{Binding CancelCommand}"
+                        IsVisible="{Binding !IsSubmitted}"/>
+                <Button Content="Submit Report"
+                        Classes="primary"
+                        Command="{Binding SubmitCommand}"
+                        IsVisible="{Binding !IsSubmitted}"/>
+                <Button Content="Close"
+                        Command="{Binding CancelCommand}"
+                        IsVisible="{Binding IsSubmitted}"/>
+            </StackPanel>
+        </Border>
+
+    <ScrollViewer Classes="page" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <Border Padding="16,12,16,12">
+        <StackPanel Spacing="8">
 
             <!-- Note -->
             <TextBlock Classes="hint"
@@ -53,7 +72,7 @@
             </StackPanel>
 
             <!-- Auto-filled info -->
-            <StackPanel Orientation="Horizontal" Spacing="20">
+            <StackPanel Orientation="Horizontal" Spacing="12">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <TextBlock Classes="hint" Text="Version:"/>
                     <TextBlock Classes="hint" Text="{Binding Version}" FontWeight="SemiBold"/>
@@ -64,23 +83,6 @@
                 </StackPanel>
             </StackPanel>
 
-            <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-
-            <!-- Buttons -->
-            <StackPanel Orientation="Horizontal"
-                        HorizontalAlignment="Right"
-                        Spacing="10">
-                <Button Content="Cancel"
-                        Command="{Binding CancelCommand}"
-                        HorizontalContentAlignment="Center"
-                        MinWidth="80"/>
-                <Button Content="Submit Report"
-                        Classes="primary"
-                        Command="{Binding SubmitCommand}"
-                        MinWidth="110"
-                        IsVisible="{Binding !IsSubmitted}"/>
-            </StackPanel>
-
             <!-- Status -->
             <TextBlock Text="{Binding StatusText}"
                        Classes="hint"
@@ -89,5 +91,7 @@
 
         </StackPanel>
     </Border>
+    </ScrollViewer>
+    </DockPanel>
 
 </UserControl>

@@ -159,4 +159,7 @@ public partial class UserGuideView : UserControl
 
     private void OnBackToTopClick(object? sender, RoutedEventArgs e) =>
         MainScrollViewer.Offset = new Vector(MainScrollViewer.Offset.X, 0);
+
+    /// <summary>#23: the window's Close button.</summary>
+    private void OnCloseClick(object? sender, RoutedEventArgs e) => (TopLevel.GetTopLevel(this) as Window)?.Close();
 }

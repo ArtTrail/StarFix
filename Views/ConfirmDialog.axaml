@@ -5,11 +5,15 @@
         Width="440" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterOwner">
 
-    <StackPanel Margin="24" Spacing="16">
-        <TextBlock x:Name="MessageText" TextWrapping="Wrap"/>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button x:Name="CancelButton" Classes="toolbar" Content="Cancel"/>
-            <Button x:Name="ContinueButton" Classes="primary" Content="Continue"/>
-        </StackPanel>
-    </StackPanel>
+    <!-- #23: standard dialog layout. Buttons at the bottom right below a separator
+         (Cancel then the action, or a single OK for a message); compact spacing. -->
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Classes="buttonstrip">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                <Button x:Name="CancelButton" Content="Cancel"/>
+                <Button x:Name="ContinueButton" Classes="primary" Content="Continue"/>
+            </StackPanel>
+        </Border>
+        <TextBlock x:Name="MessageText" TextWrapping="Wrap" Margin="16,12,16,12"/>
+    </DockPanel>
 </Window>

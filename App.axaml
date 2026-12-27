@@ -78,6 +78,29 @@
         <Style Selector="TextBlock.hint.err">
             <Setter Property="Foreground" Value="{StaticResource BrushErr}"/>
         </Style>
+        <!-- Log and solver-summary text (Batch Solve log, Diagnostics, Results): one shared
+             monospace style instead of a font size on each control (#23). :is() so it also
+             applies to SelectableTextBlock. -->
+        <Style Selector=":is(TextBlock).log">
+            <Setter Property="FontFamily" Value="Consolas,Courier New,monospace"/>
+            <Setter Property="FontSize"   Value="13"/>
+        </Style>
+
+        <!-- ── Dialog button strip (#23) ──────────────────────────────────────
+             The standard dialog layout used across the apps: buttons at the bottom right,
+             below a thin separator and outside any scrolling area, so they always show. -->
+        <Style Selector="Border.buttonstrip">
+            <Setter Property="BorderBrush"     Value="{StaticResource BrushSep}"/>
+            <Setter Property="BorderThickness" Value="0,1,0,0"/>
+            <Setter Property="Padding"         Value="16,8,16,10"/>
+        </Style>
+        <Style Selector="Border.buttonstrip Button">
+            <Setter Property="MinWidth" Value="80"/>
+        </Style>
+        <!-- Page scroll bars stay visible, so it is plain that there is more below. -->
+        <Style Selector="ScrollViewer.page">
+            <Setter Property="AllowAutoHide" Value="False"/>
+        </Style>
 
         <!-- ── Scroll chaining off for inner scrollable controls (issue #18) ─
              The mouse wheel over a scrollable text box, list or nested scroll area

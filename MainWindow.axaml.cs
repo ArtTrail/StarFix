@@ -104,6 +104,8 @@ public partial class MainWindow : Window
             Title = "Diagnostics — Session Log",
             Width = 900,
             Height = 600,
+            MinWidth = 460,
+            MinHeight = 300,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new DiagnosticsView { DataContext = diagVm },
         };
@@ -152,6 +154,8 @@ public partial class MainWindow : Window
             Title = "User Guide",
             Width = 920,
             Height = 820,
+            MinWidth = 520,
+            MinHeight = 400,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new UserGuideView(),
         };
@@ -165,6 +169,8 @@ public partial class MainWindow : Window
             Title = "Revision History",
             Width = 800,
             Height = 640,
+            MinWidth = 480,
+            MinHeight = 360,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new RevisionHistoryView(),
         };
@@ -181,8 +187,9 @@ public partial class MainWindow : Window
         {
             Title = "Submit Feedback",
             Width = 560,
+            MinWidth = 420,
+            MinHeight = 300,
             SizeToContent = SizeToContent.Height,
-            CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new BugReportView { DataContext = bugVm },
         };
@@ -213,8 +220,9 @@ public partial class MainWindow : Window
         {
             Title = "About StarFix",
             Width = 520,
+            MinWidth = 420,
+            MinHeight = 320,
             SizeToContent = SizeToContent.Height,
-            CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new AboutView(),
         };
