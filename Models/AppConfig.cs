@@ -35,4 +35,7 @@ public class AppConfig
     // Fit SIP distortion terms when the field needs them (see SolverOptions). Off by default
     // until VariLab, TransitLab and TOI Factory read SIP.
     public bool FitDistortion { get; set; } = false;
+
+    // The last version whose "What's New" popup was shown; a newer version shows its own once.
+    public string LastSeenWhatsNewVersion { get; set; } = "";
 }

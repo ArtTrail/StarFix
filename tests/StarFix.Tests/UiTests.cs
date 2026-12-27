@@ -100,4 +100,32 @@ public class UiTests
         Assert.Single(mw.OwnedWindows.OfType<BatchSolveWindow>());
         mw.Close();
     }
+    /// <summary>What's New: shown by the real MainWindow the first time this version runs, once,
+    /// with a short list (every item brief, as Art asked 2026-12-23).</summary>
+    [AvaloniaFact]
+    public async Task WhatsNewShownOncePerVersion()
+    {
+        var entry = WhatsNewData.For(AppVersion.Version);
+        Assert.NotNull(entry);
+        Assert.NotEmpty(entry!.Highlights);
+        foreach (var item in entry.Highlights.Concat(entry.Other))
+            Assert.True(item.Length <= 75, $"What's New item too long ({item.Length}): {item}");
+
+        var cfg = ConfigService.Load();
+        cfg.LastSeenWhatsNewVersion = "1.1.1";                    // as after an upgrade
+        ConfigService.Save(cfg);
+
+        var mw = new MainWindow { DataContext = new MainWindowViewModel() };
+        mw.Show();
+        await Until(() => mw.OwnedWindows.Any(w => w.Title == $"What's New in StarFix v{AppVersion.Version}"), 10);
+        foreach (var w in mw.OwnedWindows.ToList()) w.Close();
+        mw.Close();
+        Assert.Equal(AppVersion.Version, ConfigService.Load().LastSeenWhatsNewVersion);
+
+        var mw2 = new MainWindow { DataContext = new MainWindowViewModel() };
+        mw2.Show();
+        for (int i = 0; i < 20; i++) { Dispatcher.UIThread.RunJobs(); await Task.Delay(10); }
+        Assert.DoesNotContain(mw2.OwnedWindows, w => w.Title.StartsWith("What's New"));
+        mw2.Close();
+    }
 }

@@ -30,6 +30,21 @@ public partial class MainWindow : Window
             Vm.LaunchInstallerAndExit = LaunchInstallerAndExit;
             _ = Vm.RunStartupUpdateCheckAsync();
         };
+        Opened += async (_, _) => await ShowWhatsNewAsync();
+    }
+
+    /// <summary>The first time a version runs, its short "What's New" list (WhatsNewData);
+    /// details stay in Help → Revision History. Shown once per version.</summary>
+    private async Task ShowWhatsNewAsync()
+    {
+        if (DataContext is not MainWindowViewModel vm) return;
+        if (vm.Config.LastSeenWhatsNewVersion == AppVersion.Version) return;
+        vm.Config.LastSeenWhatsNewVersion = AppVersion.Version;
+        ConfigService.Save(vm.Config);
+        var win = WhatsNewWindow.Create(AppVersion.Version);
+        if (win is null) return;
+        SessionLogService.Write($"[UI] What's New shown for v{AppVersion.Version}");
+        await win.ShowDialog(this);
     }
 
     private MainWindowViewModel Vm => (MainWindowViewModel)DataContext!;
