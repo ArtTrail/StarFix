@@ -18,6 +18,7 @@ public static class WhatsNewData
             "Much faster batches: frame-to-frame tracking, several files at once",
             "Single solves in about 1 second",
             "Lens distortion (SIP) fit for sharper corners (Settings, off by default)",
+            "Using TransitLab 3.0.0 or VariLab 2.0.0? Turn the SIP fit on",
             "More accurate: a 1-pixel offset in every solution fixed",
             "Mirror-image frames now solve",
             "Reads compressed .fz frames (RICE_1, GZIP_1, GZIP_2)",

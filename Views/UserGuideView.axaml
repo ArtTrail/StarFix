@@ -128,7 +128,7 @@
                            Text="In a batch, the first frame decides whether distortion is needed and the following frames reuse that decision (checked again every 20 frames), so the extra time is small. A decision of no distortion is reused only after two frames in a row agree, so one poor frame can't switch distortion off for the frames after it. A frame of a different target is always checked on its own."/>
                 <TextBlock TextWrapping="Wrap" FontWeight="Bold" Text="Which programs read it"/>
                 <TextBlock TextWrapping="Wrap"
-                           Text="FluxLab reads distortion terms. VariLab, TransitLab and TOI Factory read only the plain part of the solution — and on a distortion-fitted solution that part on its own is less accurate at the edges than StarFix's normal plain solution. Leave the setting off for files you will measure in those apps."/>
+                           Text="TransitLab 3.0.0 and VariLab 2.0.0 and later read distortion terms, as do FluxLab and TOI Lab: if you use them, turn the setting on. TransitLab 2.10.4, VariLab 1.6.0 and earlier read only the plain part of the solution — and on a distortion-fitted solution that part on its own is less accurate at the edges than StarFix's normal plain solution. Leave the setting off for files you will measure in those versions."/>
                 <TextBlock TextWrapping="Wrap"
                            Text="Headless and ASTAP-compatible solves, and programs that run solve.exe directly, are covered in section 10 (--sip, --no-sip and STARFIX_SIP)."/>
 

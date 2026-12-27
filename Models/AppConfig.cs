@@ -33,7 +33,8 @@ public class AppConfig
     public bool BatchIncludeSubfolders { get; set; } = true;
 
     // Fit SIP distortion terms when the field needs them (see SolverOptions). Off by default
-    // until VariLab, TransitLab and TOI Factory read SIP.
+    // while TransitLab 2.10.4 and VariLab 1.6.0 (the current releases) don't read SIP;
+    // TransitLab 3.0.0 and VariLab 2.0.0 do, and their users are told to turn it on.
     public bool FitDistortion { get; set; } = false;
 
     // The last version whose "What's New" popup was shown; a newer version shows its own once.

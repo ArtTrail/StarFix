@@ -8,7 +8,8 @@ namespace StarFix.Services;
 public static class SolverOptions
 {
     /// <summary>Fit SIP distortion terms when the field needs them (solve.py fit_distortion).
-    /// Off by default: VariLab, TransitLab and TOI Factory read only the linear CD part of a WCS,
+    /// Off by default: TransitLab 2.10.4 and VariLab 1.6.0 read only the linear CD part of a WCS
+    /// (TransitLab 3.0.0 and VariLab 2.0.0 read SIP),
     /// and the linear part of a distortion solution is worse at the frame edges than a plain
     /// linear fit (measured 2026-12-23: comet C/2025 K1 corners 3.7 px vs 1.0 px).</summary>
     public static bool FitDistortion { get; set; }
