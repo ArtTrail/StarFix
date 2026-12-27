@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace StarFix.Models;
@@ -33,4 +34,10 @@ public class SolveSummary
     [JsonPropertyName("cd1_2")]  public double Cd1_2 { get; set; }
     [JsonPropertyName("cd2_1")]  public double Cd2_1 { get; set; }
     [JsonPropertyName("cd2_2")]  public double Cd2_2 { get; set; }
+
+    /// <summary>The solution's SIP terms exactly as the solver reported them (solve.py _sip_model:
+    /// crpix and the A/B/AP/BP coefficients), or null for a linear solution. Not read here: a batch
+    /// passes the first frame's back to the solver in its other workers' seed, so their first
+    /// frames start from the field's distortion (see BatchSolverSession.SolveTargetAsync).</summary>
+    [JsonPropertyName("sip")] public JsonElement? Sip { get; set; }
 }

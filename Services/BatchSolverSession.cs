@@ -115,6 +115,10 @@ public class BatchSolverSession : IDisposable
                     rotation_deg = seed.RotationDeg, parity = seed.Parity,
                     center_ra_deg = seed.CenterRaDeg, center_dec_deg = seed.CenterDecDeg,
                     pixel_scale_arcsec = seed.PixelScaleArcsec,
+                    // The first frame's SIP terms, passed back untouched (null when linear):
+                    // this worker's first frame then pairs its stars with the field's
+                    // distortion removed (solve.py, note above _sip_model).
+                    sip = seed.Sip,
                 };
             if (raceWorkers > 0)
                 request["race_workers"] = raceWorkers;

@@ -16,6 +16,10 @@ public class SolveResultJson
     [JsonPropertyName("fwhm_used")]       public double? FwhmUsed { get; set; }
     [JsonPropertyName("match_cap_used")]  public int? MatchCapUsed { get; set; }
 
+    /// <summary>The frame's stars were paired with a previous frame's distortion removed (a
+    /// batch's carried SIP terms, or the first frame's from the seed). Null from an older solver.</summary>
+    [JsonPropertyName("distortion_model_used")] public bool? DistortionModelUsed { get; set; }
+
     /// <summary>"SIP order 3" or "linear (no SIP)"; empty when the solver didn't say.</summary>
     [JsonIgnore]
     public string DistortionText => Summary.DistortionOrder switch

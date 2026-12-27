@@ -11,6 +11,8 @@ Real frames are needed. Set these before running, or the tests that need them ar
                             pier, 0004 onward East: the meridian flip); their existing full-solve
                             WCS is the reference
   STARFIX_TEST_MOBS         a MObs folder of HATP-32*.FITS frames (5.2"/px, the other parity)
+  STARFIX_TEST_V1298        V1298 Tau 2026-12-20 SR, 36 frames 0047-0082 *.fits.fz (C11, 93 s)
+  STARFIX_TEST_HATP11       HAT-P-11 b 2025-09-07 SR frames 0000, 0520-0535, 0604-0615 (C11, 7.5 s)
 Run:  python -m unittest discover -s tests/solver -v      (from the repository root, with the
       solver's build venv Python, PlateSolver/.buildenv)
 """

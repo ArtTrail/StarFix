@@ -61,4 +61,47 @@ public class BatchSolveTests
             Directory.Delete(tmp, true);
         }
     }
+
+    /// <summary>The second worker's first frame starts from the first frame's distortion: the
+    /// solver's "sip" summary field is read into SolveSummary.Sip and sent back in that worker's
+    /// seed (BatchSolverSession). In a real 702-frame batch on 2026-12-26 such a frame (HAT-P-11
+    /// 0526) came out linear from 44 stars, 0.58" from Gaia; with the field's distortion order 3,
+    /// 0.18".</summary>
+    [DataFact("STARFIX_GAIA_CATALOG_DIR", "STARFIX_TEST_HATP11")]
+    public async Task SecondWorkerStartsFromTheFirstFramesDistortion()
+    {
+        Assert.True(SolverRuntimeService.IsAvailable, "solve.exe not found at " + SolverRuntimeService.ExePath);
+        var src = TestData.Frames("STARFIX_TEST_HATP11", "*.fits");
+        var tmp = TestData.TempDir();
+        bool sip = SolverOptions.FitDistortion;
+        try
+        {
+            var files = new List<string>();
+            foreach (var n in new[] { "_0000_", "_0526_" })
+            {
+                var s = src.First(f => Path.GetFileName(f).Contains(n));
+                var dst = Path.Combine(tmp, Path.GetFileName(s));
+                File.Copy(s, dst);
+                files.Add(dst);
+            }
+            SolverOptions.FitDistortion = true;
+            var outcomes = new List<SolveOutcome>();
+            var summary = await BatchSolveService.RunAsync(files, 0.5, overwriteExisting: true,
+                TestData.Dir("STARFIX_GAIA_CATALOG_DIR"), maxWorkers: 2, new Log(),
+                o => { lock (outcomes) outcomes.Add(o); }, CancellationToken.None, resolveAlreadySolved: true);
+
+            Assert.Equal(2, summary.Solved);
+            var first = outcomes.Single(o => o.SourcePath.Contains("_0000_"));
+            var second = outcomes.Single(o => o.SourcePath.Contains("_0526_"));
+            Assert.Equal(3, first.Result!.Summary.DistortionOrder);
+            Assert.NotNull(first.Result.Summary.Sip);                     // read from the solver's JSON
+            Assert.Equal(3, second.Result!.Summary.DistortionOrder);
+            Assert.True(second.Result.DistortionModelUsed);               // the seed carried it back
+        }
+        finally
+        {
+            SolverOptions.FitDistortion = sip;
+            Directory.Delete(tmp, true);
+        }
+    }
 }

@@ -33,7 +33,7 @@ from astropy.time import Time, TimeDelta
 from astropy.coordinates import SkyCoord
 from astropy.wcs import WCS
 from astropy.wcs.utils import fit_wcs_from_points
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, cKDTree
 import astroalign
 
 import gaia_catalog_lookup as catalog
@@ -755,16 +755,220 @@ def _fit_sip_inverse(wcs, naxis1, naxis2, degree):
     return wcs
 
 
+# Distortion carried from one frame to the next of the same field (track and seeded solves; the
+# batch's other workers get the first frame's through StarFix's seed, SolveSummary.Sip).
+# Before 2026-12-27 those solves started from a linear prediction and paired stars within 8 px
+# (refine_wcs) or gated on a 3.5 px linear RMS. On the C11 at 1925 mm a linear fit is ~11 px off
+# in the frame corners (HAT-P-11 2025-09-07, V1298 Tau 2026-12-20), so corner stars were dropped
+# or whole frames fell back to paths with half the stars, too few to fit distortion. With the
+# previous frame's distortion removed from the measured positions first, pairing and the gates
+# work in distortion-free pixels; the WCS written is refit on the raw positions as before.
+#
+# SIP convention (Shupe et al. 2005, "The SIP Convention for Representing Distortion in FITS
+# Image Headers", ASP Conf. Ser. 347, 491): with u = x - CRPIX1, v = y - CRPIX2 in 1-based FITS
+# pixels, "U = u + f(u, v)" with f(u, v) = sum A_p_q u^p v^q (same for V with B), and the
+# inverse "u = U + F(U, V)" with F = sum AP_p_q U^p V^q (same for v with BP). Evaluated here
+# directly, not with astropy's WCS.sip_pix2foc: with origin=0 that returns U - 1 (measured
+# 2026-12-27, astropy 6.1.7: CRPIX1 100, A_2_0 1e-3, 0-based x 109 -> 9.1), an easy offset to
+# get wrong.
+
+def _sip_model(wcs, naxis1, naxis2):
+    """A solved WCS's SIP terms as JSON-safe lists, or None for a linear WCS:
+    {"naxis": [NAXIS1, NAXIS2], "crpix": [CRPIX1, CRPIX2], "a"/"b"/"ap"/"bp": [[p, q, c], ...]}.
+    The frame size says which frames the terms fit: a frame of the same field with another size
+    (binning, a crop) has another pixel grid (found 2026-12-27: a 1300 px crop seeded with a full
+    frame's terms failed to solve)."""
+    sip = getattr(wcs, "sip", None)
+    if sip is None or sip.a is None or sip.b is None or sip.ap is None or sip.bp is None:
+        return None
+
+    def terms(m):
+        return [[int(p), int(q), float(m[p, q])] for p in range(m.shape[0]) for q in range(m.shape[1])
+                if m[p, q] != 0.0]
+    return {"naxis": [int(naxis1), int(naxis2)],
+            "crpix": [float(wcs.wcs.crpix[0]), float(wcs.wcs.crpix[1])],
+            "a": terms(sip.a), "b": terms(sip.b), "ap": terms(sip.ap), "bp": terms(sip.bp)}
+
+
+def _sip_model_from_json(m, naxis1, naxis2):
+    """A model as _sip_model makes it, checked, for a frame of naxis1 x naxis2 pixels; None for
+    anything else (a missing seed field, null from an older StarFix, a malformed request, a
+    frame of another size)."""
+    try:
+        if [int(m["naxis"][0]), int(m["naxis"][1])] != [int(naxis1), int(naxis2)]:
+            return None
+        crpix = [float(m["crpix"][0]), float(m["crpix"][1])]
+        out = {"naxis": [int(naxis1), int(naxis2)], "crpix": crpix}
+        for k in ("a", "b", "ap", "bp"):
+            out[k] = [[int(p), int(q), float(c)] for p, q, c in m[k]]
+            if not out[k] or not all(np.isfinite(c) and 0 <= p <= 9 and 0 <= q <= 9 for p, q, c in out[k]):
+                return None
+        return out if all(np.isfinite(crpix)) else None
+    except (TypeError, KeyError, ValueError, IndexError):
+        return None
+
+
+def _sip_model_order(m):
+    """The order of a model's forward terms (A/B), 0 for None or anything malformed."""
+    try:
+        return max(int(p) + int(q) for k in ("a", "b") for p, q, _ in m[k])
+    except (TypeError, KeyError, ValueError):
+        return 0
+
+
+def _carry_from(summary):
+    """What a batch worker carries from a solution with SIP terms: the terms, and the scale,
+    rotation and parity of the same solution's linear part. None for a linear solution."""
+    if not isinstance(summary, dict) or not summary.get("sip"):
+        return None
+    return {"sip": summary["sip"], "scale": summary.get("pixel_scale_arcsec"),
+            "rotation": summary.get("rotation_deg"), "parity": summary.get("parity")}
+
+
+# A frame turned more than this from the frame the carried terms came from (a meridian flip turns
+# the field 180 deg) has its distortion elsewhere on its pixel grid: the terms are dropped.
+CARRY_MAX_ROTATION_DEG = 1.0
+# Nor do they fit a frame of another size, or with a scale this far off theirs (binning, a
+# reducer, another camera of the same target). A frame written linear on a distorted field has a
+# scale up to 0.62% below the SIP solution's (V1298 Tau SR, 2026-12-27), so 2% keeps those.
+CARRY_MAX_SCALE_CHANGE = 0.02
+
+
+def _update_carry(carry, summary, same_field):
+    """run_server's carried distortion after one solved frame (see the note above _sip_model).
+
+    Kept across a later linear frame (too few stars to fit distortion: the optics haven't
+    changed), and not replaced by a later frame's terms of a lower order (a frame whose stars
+    could only support order 2): measured 2026-12-27 on V1298 Tau SR, one frame's order-2 terms,
+    carried, paired fewer corner stars on the frames after it, and 6 of the next 18 went from
+    order 3 (0.2-0.3" from Gaia) to order 2 or linear (0.7-1.6"). Dropped for a frame of another
+    field, for one turned more than CARRY_MAX_ROTATION_DEG or of the other parity, and for one
+    of another size or a scale more than CARRY_MAX_SCALE_CHANGE off."""
+    if not same_field:
+        carry = None
+    if carry is not None:
+        rot = summary.get("rotation_deg")
+        scale = summary.get("pixel_scale_arcsec")
+        size = [summary.get("naxis1"), summary.get("naxis2")]
+        if (carry.get("parity") != summary.get("parity") or rot is None or carry.get("rotation") is None
+                or abs((rot - carry["rotation"] + 180.0) % 360.0 - 180.0) > CARRY_MAX_ROTATION_DEG
+                or not scale or not carry.get("scale")
+                or abs(scale / carry["scale"] - 1.0) > CARRY_MAX_SCALE_CHANGE
+                or not isinstance(carry.get("sip"), dict) or carry["sip"].get("naxis") != size):
+            carry = None
+    new = _carry_from(summary)
+    if new is not None and (carry is None
+                            or _sip_model_order(new["sip"]) >= _sip_model_order(carry["sip"])
+                            or not isinstance(carry["sip"], dict)
+                            or carry["sip"].get("naxis") != new["sip"].get("naxis")):
+        carry = new
+    return carry
+
+
+def _seed_hints(carry, last_scale, last_rotation):
+    """Scale and rotation for the next frame's seed. With carried terms, the scale is that of the
+    solution the terms came from: the stars are paired with that distortion removed, and a frame
+    written linear on a distorted field has its distortion folded into its scale (measured
+    2026-12-27 on V1298 Tau SR: linear frames' scales 0.27-0.62% below the SIP frames' linear
+    part, the seeded gate allowing 0.5%; code review 2026-12-27). The rotation is always the last
+    frame's, which follows a slowly turning field (gate 0.5 deg); a linear frame's rotation was
+    within 0.1 deg of the SIP frames' on that night."""
+    if carry is not None and carry.get("scale") is not None:
+        return carry["scale"], last_rotation
+    return last_scale, last_rotation
+
+
+def _sip_shift(model, xy, kx, ky):
+    x0 = np.asarray(xy, dtype=float)
+    u = x0[:, 0] + 1.0 - model["crpix"][0]
+    v = x0[:, 1] + 1.0 - model["crpix"][1]
+    dx = np.zeros(len(x0))
+    dy = np.zeros(len(x0))
+    for p, q, c in model[kx]:
+        dx += c * u ** p * v ** q
+    for p, q, c in model[ky]:
+        dy += c * u ** p * v ** q
+    return np.column_stack([x0[:, 0] + dx, x0[:, 1] + dy])
+
+
+def _undistort(model, xy):
+    """Raw 0-based pixel positions -> distortion-free ones (x + f(u, v)); unchanged without a
+    model."""
+    return np.asarray(xy, dtype=float) if model is None else _sip_shift(model, xy, "a", "b")
+
+
+def _distort(model, xy):
+    """Distortion-free 0-based positions -> raw ones (U + F(U, V)); unchanged without a model."""
+    return np.asarray(xy, dtype=float) if model is None else _sip_shift(model, xy, "ap", "bp")
+
+
+def _raw_linear_fit(world, xy):
+    """Linear WCS fitted on raw positions, and its RMS (px): what a track or seeded solve
+    returns, as before 2026-12-27, once its pairs were found in distortion-free pixels."""
+    w = fit_wcs_from_points((xy[:, 0], xy[:, 1]), world)
+    fx, fy = w.world_to_pixel(world)
+    return w, float(np.sqrt(np.mean((fx - xy[:, 0]) ** 2 + (fy - xy[:, 1]) ** 2)))
+
+
 # Fewer matched stars than this and fit_distortion fits no distortion at all: that frame says
 # nothing about the optics, so a batch worker doesn't record it as a decision (run_server).
 MIN_SIP_STARS = 25
+# From this many matched stars the cross-validation also tries order 3 (before 2026-12-27: from
+# 60). Measured on 2026-12-27 on C11 frames at 1925 mm: order 2 rarely beats a linear fit on this
+# optics, order 3 does. HAT-P-11 frame 0526 with 44 stars: held-out RMS linear 2.95 px, order 2
+# 3.21, order 3 1.40; written as linear it was 0.58" from Gaia (median), as order 3 0.14".
+SIP_ORDER3_MIN_STARS = 30
+# The in-sample shortcut (order_hint) for order 3 needs this many stars: order 3's 14 extra
+# coefficients lower the residuals of 60-80 stars by ~5% from noise alone (code review
+# 2026-12-25), and more with fewer stars, so 30-59 stars always get the cross-validation.
+SIP_ORDER3_SHORTCUT_MIN_STARS = 60
+# With fewer than SIP_ORDER3_SHORTCUT_MIN_STARS stars, order 3 also needs the matched stars to
+# span this fraction of the frame (convex hull area / frame area). The cross-validation holds
+# back stars from the same area it trains on, so it can't see a cubic that runs off where there
+# are no stars, and the terms are written for the whole frame and carried to the next frame
+# (code review 2026-12-27). Measured 2026-12-27 on the C11 nights: V1298 Tau frames 0064 and
+# 0068 were fitted order 3 from 32 and 30 stars spanning 45% and 44%, and had the night's worst
+# corners (0.79" and 1.71" from Gaia, the other order-3 frames 0.20-0.63"); every other order-3
+# frame of both nights, 34-59 stars, spanned 69-84%.
+SIP_ORDER3_MIN_COVER = 0.6
+# Cross-validation folds (2 before 2026-12-27). With 30-60 stars, two folds train order 3's 20
+# parameters on 15-30 stars and the held-out errors scatter wildly (V1298 Tau SR frame 0058:
+# 14.3 px for order 3 against 6.8 linear). Compared 2026-12-27 on the matched star sets of the
+# 36 V1298 Tau SR frames, plus 30 sets each of 30/45/62 random positions through a real M 15
+# order-3 solution and through its linear part, with 1.3 px of noise:
+#   folds  SR frames given SIP  noise sets given SIP  M 15 distorted sets given SIP
+#     2        32 (20 order 3)        1 of 30                 17 of 30
+#     4        33 (26 order 3)        0 of 30                 27 of 30
+#     5        34 (28 order 3)        1 of 30                 27 of 30
+SIP_CV_FOLDS = 4
 # A full solve whose linear fit is worse than this is a wrong match, not a poor frame.
 # Measured 2026-12-25 on real frames, before SIP. Correct full solves 0.18-2.76 px (HD 260655
 # sparse C11 2.21-2.76, M 15 1.28-2.44, MObs 0.18-0.68); correct seeded solves peak at 2.95
 # (try_header_seeded_wcs). Wrong matches: refined by refine_wcs 4.75-5.64 px (19-52 stars,
 # M 15 mirrored copy without the mirrored attempts), seeded 4.5-5.0 px, unrefined 22-11299 px.
 FULL_SOLVE_MAX_RMS_PX = 4.0
-MIRRORED_MIN_UNREFINED = 8
+# A full-solve match needs at least this many stars, in either parity, as a seeded solve does
+# (try_header_seeded_wcs min_matches): a few chance pairs fit almost exactly (6 free parameters),
+# so RMS alone can't tell. Before 2026-12-27 only unrefined mirrored matches were held to it.
+# Found 2026-12-27: V1298 Tau frame 0072 (44 stars detected) was written from a 7-star match at
+# 1.63 px whose scale was 0.9% off its neighbours; 35% of its stars lay within 4" of a Gaia star
+# (80-90% on the other frames). refine_wcs kept the same 7 pairs, so it counted as "refined":
+# not growing the match set is no confirmation.
+FULL_SOLVE_MIN_STARS = 8
+# A track or seeded solve paired with a carried distortion model passes its 3.5 px RMS gate in
+# distortion-free pixels. If the frame then gets no distortion terms, the linear WCS written is
+# the one refit on raw positions, so its RMS is checked again against the same limit (the gates'
+# max_rms_px), or the frame goes on to a full solve (code review 2026-12-27). Before carried
+# models that raw RMS was the gated one.
+CARRIED_LINEAR_MAX_RMS_PX = 3.5
+
+
+def _cover(xy, naxis1, naxis2):
+    """Fraction of the frame inside the convex hull of the positions (0 if they span no area)."""
+    try:
+        return float(ConvexHull(np.asarray(xy, dtype=float)).volume) / float(naxis1 * naxis2)
+    except Exception:
+        return 0.0
 
 
 def fit_distortion(wcs_linear, world, xy, naxis1, naxis2, min_gain=0.05, order_hint=None):
@@ -775,34 +979,37 @@ def fit_distortion(wcs_linear, world, xy, naxis1, naxis2, min_gain=0.05, order_h
     median), and on GJ 3470 / HD 260655 by ~0.1 px — real optical distortion a linear WCS
     can't represent.
 
-    Order 3 with >= 60 matched stars, order 2 with >= 25, none below. Guard against fitting
-    noise (few stars, or a field without distortion): two-fold cross-validation — fit on half
-    the stars, measure on the other half, both ways — and keep the distortion only if it
+    Orders tried: 2 and 3 with >= SIP_ORDER3_MIN_STARS (30) matched stars (below 60 only if they
+    span SIP_ORDER3_MIN_COVER of the frame), 2 alone with >= 25, none below. Guard against fitting noise (few stars, or a field without distortion):
+    SIP_CV_FOLDS-fold cross-validation — fit on the other folds, measure each fold in turn —
+    for linear and each order tried; the order with the best held-out RMS is kept only if it
     predicts the held-out stars at least min_gain (5%) better than a linear fit does.
     Returns (wcs, rms_px, degree) — the input WCS and degree 0 when distortion isn't kept.
     xy is 0-based like every other position here.
 
     order_hint (batch sessions): the previous frame's decision. A camera's distortion doesn't
-    change between frames, so with a hint the cross-validation (4 of the 5 fits, ~0.1-0.2 s on
-    a 20 MP frame on the ROG) is skipped: hint 0 = no distortion, hint > 0 = fit directly at
-    this frame's own order (by its star count), kept only if it beats the linear fit's own
-    residuals by min_gain. The hint's order is not a ceiling: a frame with 25-59 stars decides
-    order 2 only because it has too few stars for order 3, not because the optics need less.
-    A frame that could take a higher order than the hint is cross-validated, as without a hint.
+    change between frames, so with a hint the cross-validation (~0.1-0.2 s on a 20 MP frame on
+    the ROG) is skipped where an in-sample check is safe: hint 0 = no distortion; hint 3 with
+    >= 60 stars, or hint 2-3 with 25-29 stars (only order 2 possible) = fit that order directly,
+    kept only if it beats the linear fit's own residuals by min_gain. Every other frame is
+    cross-validated, as without a hint: in-sample, order 3 on 30-59 stars beats linear from
+    noise alone (SIP_ORDER3_SHORTCUT_MIN_STARS), and a hint of 2 is no ceiling (a frame with
+    few stars decides order 2 because it can't support order 3, not because the optics need
+    less: V1298 Tau 2026-12-20 SR stayed at order 2 for the rest of a batch after one such
+    frame, 0.5-0.7" from Gaia where order 3 gives 0.2").
     """
     n = len(xy)
-    if n >= 60:
-        degree = 3
-    elif n >= MIN_SIP_STARS:
-        degree = 2
-    else:
+    if n < MIN_SIP_STARS:
         return wcs_linear, None, 0
-    # Above the hinted order the shortcut's in-sample check isn't enough: order 3's 14 extra
-    # coefficients lower the residuals of 60-80 stars by ~5% from noise alone (code review
-    # 2026-12-25), so such a frame gets the full cross-validation below.
-    if order_hint is not None and not (0 < order_hint < degree):
-        if order_hint == 0:
-            return wcs_linear, None, 0
+    top = 3 if n >= SIP_ORDER3_MIN_STARS else 2
+    if top == 3 and n < SIP_ORDER3_SHORTCUT_MIN_STARS and _cover(xy, naxis1, naxis2) < SIP_ORDER3_MIN_COVER:
+        top = 2
+    if order_hint == 0:
+        return wcs_linear, None, 0
+    shortcut = order_hint is not None and order_hint > 0 and (
+        top == 2 or (order_hint >= 3 and n >= SIP_ORDER3_SHORTCUT_MIN_STARS))
+    if shortcut:
+        degree = top
         lx, ly = wcs_linear.world_to_pixel(world)
         lin_rms = float(np.sqrt(np.mean((lx - xy[:, 0]) ** 2 + (ly - xy[:, 1]) ** 2)))
         try:
@@ -815,12 +1022,13 @@ def fit_distortion(wcs_linear, world, xy, naxis1, naxis2, min_gain=0.05, order_h
         if not np.isfinite(rms) or rms > (1.0 - min_gain) * lin_rms:
             return wcs_linear, None, 0
         return w, rms, degree
-    idx = np.arange(n)
-    halves = (idx % 2 == 0, idx % 2 == 1)
+    folds = np.arange(n) % SIP_CV_FOLDS
 
     def held_out(sip_deg):
         se, cnt = 0.0, 0
-        for train, test in (halves, halves[::-1]):
+        for f in range(SIP_CV_FOLDS):
+            test = folds == f
+            train = ~test
             w = fit_wcs_from_points((xy[train, 0], xy[train, 1]), world[train], sip_degree=sip_deg)
             px, py = w.world_to_pixel(world[test])
             se += float(np.sum((px - xy[test, 0]) ** 2 + (py - xy[test, 1]) ** 2))
@@ -829,10 +1037,19 @@ def fit_distortion(wcs_linear, world, xy, naxis1, naxis2, min_gain=0.05, order_h
 
     try:
         lin = held_out(None)
-        sip = held_out(degree)
     except Exception:
         return wcs_linear, None, 0
-    if not np.isfinite(sip) or sip > (1.0 - min_gain) * lin:
+    scores = {}
+    for d in range(2, top + 1):
+        try:
+            scores[d] = held_out(d)
+        except Exception:
+            continue  # one order failing to fit doesn't rule out the other
+    scores = {d: s for d, s in scores.items() if np.isfinite(s)}
+    if not scores:
+        return wcs_linear, None, 0
+    degree = min(scores, key=scores.get)
+    if scores[degree] > (1.0 - min_gain) * lin:
         return wcs_linear, None, 0
     w = fit_wcs_from_points((xy[:, 0], xy[:, 1]), world, sip_degree=degree)
     w = _fit_sip_inverse(w, naxis1, naxis2, degree)
@@ -876,7 +1093,7 @@ def _cutout(data, x, y, half):
 
 def try_tracked_wcs(data, ra_deg, dec_deg, pixel_scale_arcsec, rotation_deg, parity, all_world,
                     fwhm_px, n_stars=500, search_half_px=50, min_matches=8, max_rms_px=3.5,
-                    max_rotation_change_deg=0.5, max_scale_change_frac=0.005):
+                    max_rotation_change_deg=0.5, max_scale_change_frac=0.005, distortion=None):
     """Track mode: solves a frame of the same field as the previous one WITHOUT detecting
     every star in it. Profiled 2026-12-22 on the AstroPC (N100, 20 MP C11 frames): full-frame
     DAOStarFinder took 4.5 s of a 5.4 s seeded solve, while the seed check itself took 0.1 s.
@@ -896,10 +1113,22 @@ def try_tracked_wcs(data, ra_deg, dec_deg, pixel_scale_arcsec, rotation_deg, par
     Returns (wcs, keep_world, keep_xy, rms_px, n_measured) or None (caller falls back to the
     seeded solve, then the full ladder): e.g. after a meridian flip (rotation 180 deg off),
     clouds, a slew to another target, or too few stars.
+
+    distortion: the previous frame's SIP model (_sip_model), or None. The seed describes the
+    distortion-free pixels, so each star is looked for at its distorted (raw) position, and the
+    measured centroids are undistorted before the gates; the WCS returned is refit on the raw
+    centroids, linear as before (see the note above _sip_model).
     """
     ny, nx = data.shape
     seed = _build_seed_wcs(ra_deg, dec_deg, nx, ny, pixel_scale_arcsec, rotation_deg, parity)
     px, py = seed.world_to_pixel(all_world)
+    if distortion is not None:
+        # Every catalog star, also those far off the frame: the inverse terms are fitted on the
+        # frame's own grid, but checked 2026-12-27 (code reviews) with the order-3 terms of
+        # HAT-P-11 0000 and V1298 Tau 0048, none of 2 million positions out to a 2 deg search
+        # cone (27,800 px on the C11) was thrown into the frame.
+        raw = _distort(distortion, np.column_stack([px, py]))
+        px, py = raw[:, 0], raw[:, 1]
     edge = search_half_px + 2
     inside = np.where((px > edge) & (px < nx - 1 - edge) & (py > edge) & (py < ny - 1 - edge))[0]
     # 500, not fewer: fitting only the brightest ~50 (often saturated, or red giants in a
@@ -983,10 +1212,12 @@ def try_tracked_wcs(data, ra_deg, dec_deg, pixel_scale_arcsec, rotation_deg, par
         return None
     meas_xy = np.column_stack([xs, ys])
     meas_world = all_world[np.array(world_idx)]
+    # Gates and outlier rejection in distortion-free pixels (the raw centroids without a model).
+    fit_xy = _undistort(distortion, meas_xy)
 
     shifted = seed.deepcopy()
     shifted.wcs.crpix = [seed.wcs.crpix[0] + dx, seed.wcs.crpix[1] + dy]
-    result = _check_seed(shifted, meas_world, meas_xy, pixel_scale_arcsec, rotation_deg,
+    result = _check_seed(shifted, meas_world, fit_xy, pixel_scale_arcsec, rotation_deg,
                          min_matches, max_rms_px, max_rotation_change_deg, max_scale_change_frac)
     if result is None:
         return None
@@ -994,18 +1225,20 @@ def try_tracked_wcs(data, ra_deg, dec_deg, pixel_scale_arcsec, rotation_deg, par
     # A centroid pulled by a neighbour or a cosmic ray: drop pairs far above the typical
     # residual and refit once (same gates).
     fx, fy = wcs.world_to_pixel(meas_world[keep_cat])
-    res = np.hypot(fx - meas_xy[keep_det, 0], fy - meas_xy[keep_det, 1])
+    res = np.hypot(fx - fit_xy[keep_det, 0], fy - fit_xy[keep_det, 1])
     good = res <= max(1.0, 3.0 * np.median(res))
     if good.sum() < len(res) and good.sum() >= min_matches:
         keep_cat, keep_det = keep_cat[good], keep_det[good]
-        wcs = fit_wcs_from_points((meas_xy[keep_det, 0], meas_xy[keep_det, 1]),
+        wcs = fit_wcs_from_points((fit_xy[keep_det, 0], fit_xy[keep_det, 1]),
                                   meas_world[keep_cat])
         fx, fy = wcs.world_to_pixel(meas_world[keep_cat])
-        res = np.hypot(fx - meas_xy[keep_det, 0], fy - meas_xy[keep_det, 1])
+        res = np.hypot(fx - fit_xy[keep_det, 0], fy - fit_xy[keep_det, 1])
         rms_px = float(np.sqrt(np.mean(res ** 2)))
     # The match set must cover most of what was measured, not a lucky subset.
     if len(keep_cat) < 0.5 * len(meas_xy):
         return None
+    if distortion is not None:
+        wcs, rms_px = _raw_linear_fit(meas_world[keep_cat], meas_xy[keep_det])
     return wcs, meas_world[keep_cat], meas_xy[keep_det], rms_px, len(meas_xy)
 
 
@@ -1078,7 +1311,8 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
           assumed_seeing_arcsec: float = 1.5, fwhm_hint: float = None, match_cap_hint: int = None,
           rotation_hint_deg: float = None, parity_hint: str = None,
           center_hint_ra_deg: float = None, center_hint_dec_deg: float = None,
-          scale_hint_arcsec: float = None, distortion_hint: int = None):
+          scale_hint_arcsec: float = None, distortion_hint: int = None,
+          distortion_model: dict = None):
     with fits.open(filepath) as hdul:
         data = None
         header = None
@@ -1227,6 +1461,10 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
     # frame that needs SIP order 3 (1.04 px), come out linear at 1.27 px.
     if not seed_in_range:
         distortion_hint = None
+    # The previous frame's distortion terms (see the note above _sip_model), for the same field
+    # only, for the same reason.
+    dist_model = (_sip_model_from_json(distortion_model, data.shape[1], data.shape[0])
+                  if seed_in_range else None)
     # The seed's scale is the previous solve's MEASURED scale when available, not the
     # FOCALLEN/XPIXSZ estimate — measured 2026-12-18 the header estimate is off by 3% on MObs
     # (5.009 vs 5.160 "/px) and 0.5% on the C11 (0.2572 vs 0.2586), i.e. 12-17px at the
@@ -1241,10 +1479,14 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
     # off (used by the test harness to compare against the seeded path).
     if have_seed and os.environ.get("STARFIX_TRACK", "1") != "0":
         tracked = try_tracked_wcs(data, center_hint_ra_deg, center_hint_dec_deg, seed_scale,
-                                  rotation_hint_deg, parity_hint, all_world, fwhm_candidates[0])
+                                  rotation_hint_deg, parity_hint, all_world, fwhm_candidates[0],
+                                  distortion=dist_model)
         if tracked is not None:
             t_wcs, t_world, t_xy, t_rms, t_measured = tracked
             t_wcs, t_rms, t_sip = _maybe_distortion(t_wcs, t_rms, t_world, t_xy, data.shape, distortion_hint)
+            if dist_model is not None and t_sip == 0 and t_rms > CARRIED_LINEAR_MAX_RMS_PX:
+                tracked = None
+        if tracked is not None:
             # Gaia IDs of the matched stars, for the same result shape as the other paths.
             t_ids = []
             if len(t_world):
@@ -1267,6 +1509,7 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
                 "method": "track",
                 "same_field": seed_in_range,
                 "distortion_hint_used": distortion_hint,
+                "distortion_model_used": dist_model is not None,
             }
 
     if have_seed:
@@ -1277,12 +1520,20 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
         if seed_detected is not None:
             seed = try_header_seeded_wcs(
                 center_hint_ra_deg, center_hint_dec_deg, data.shape[1], data.shape[0], seed_scale,
-                rotation_hint_deg, parity_hint, all_world, seed_detected_xy)
+                rotation_hint_deg, parity_hint, all_world, _undistort(dist_model, seed_detected_xy))
             if seed is not None:
                 seed_wcs, seed_keep_cat, seed_keep_det, seed_rms_px = seed
+                if dist_model is not None:
+                    # Paired in distortion-free pixels; refit on the raw positions (see the note
+                    # above _sip_model).
+                    seed_wcs, seed_rms_px = _raw_linear_fit(all_world[seed_keep_cat],
+                                                            seed_detected_xy[seed_keep_det])
                 seed_wcs, seed_rms_px, seed_sip = _maybe_distortion(
                     seed_wcs, seed_rms_px, all_world[seed_keep_cat], seed_detected_xy[seed_keep_det], data.shape,
                     distortion_hint)
+                if dist_model is not None and seed_sip == 0 and seed_rms_px > CARRIED_LINEAR_MAX_RMS_PX:
+                    seed = None
+            if seed is not None:
                 matched_ids = cat_ids[seed_keep_cat]
                 summary = compute_solution_summary(
                     seed_wcs, header, data.shape[1], data.shape[0], seed_rms_px)
@@ -1300,6 +1551,7 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
                     "match_cap_used": None,
                     "same_field": seed_in_range,
                     "distortion_hint_used": distortion_hint,
+                    "distortion_model_used": dist_model is not None,
                 }
 
     tree = cKDTree(catalog_xy)
@@ -1355,13 +1607,11 @@ def solve(filepath: str, ra_hint: float, dec_hint: float, radius_deg: float,
             raise RuntimeError(f"Match rejected: fit RMS {rms_px:.1f} px over {FULL_SOLVE_MAX_RMS_PX} px "
                                f"({num_matched} stars, fwhm={fwhm_used:.1f} match_cap={match_cap_used}"
                                f"{', mirrored' if mirrored else ''})")
-        if not refined:
-            # A few chance pairs fit almost exactly (6 free parameters), so RMS alone can't tell.
-            # The mirrored attempts add chance matches for every frame of the other parity; an
-            # unrefined one needs as many stars as a seeded solve (try_header_seeded_wcs).
-            if mirrored and num_matched < MIRRORED_MIN_UNREFINED:
-                raise RuntimeError(f"Match rejected: {num_matched} stars, mirrored, not confirmed by "
-                                   f"refinement (fwhm={fwhm_used:.1f} match_cap={match_cap_used})")
+        if num_matched < FULL_SOLVE_MIN_STARS:
+            # See FULL_SOLVE_MIN_STARS.
+            raise RuntimeError(f"Match rejected: {num_matched} stars, fewer than {FULL_SOLVE_MIN_STARS} "
+                               f"(fwhm={fwhm_used:.1f} match_cap={match_cap_used}"
+                               f"{', mirrored' if mirrored else ''})")
         return (fwhm_used, match_cap_used, detected, wcs, matched_ids, num_matched, rms_px, fit_world, fit_xy)
 
     (fwhm_used, match_cap_used, detected, wcs, matched_ids, num_matched, rms_px, fit_world, fit_xy), _ = \
@@ -1454,6 +1704,13 @@ def compute_solution_summary(wcs, header, naxis1: int, naxis2: int, rms_px: floa
         "cd1_2": float(cd1_2),
         "cd2_1": float(cd2_1),
         "cd2_2": float(cd2_2),
+        # SIP terms (None for a linear WCS): the next frame of a batch worker starts from them,
+        # and StarFix passes the batch's first frame's to its other workers (SolveSummary.Sip).
+        # See the note above _sip_model. An extra key, so other callers of solve.exe's JSON
+        # are unaffected.
+        "sip": _sip_model(wcs, naxis1, naxis2),
+        "naxis1": int(naxis1),
+        "naxis2": int(naxis2),
     }
 
 
@@ -1697,10 +1954,13 @@ def _build_json_envelope(result: dict, text: str) -> dict:
         "rms_pixels": result["rms_pixels"],
         "fwhm_used": result["fwhm_used"],
         "match_cap_used": result["match_cap_used"],
+        # Whether this frame paired its stars with a previous frame's distortion removed (track
+        # or seeded solve with a carried SIP model; see the note above _sip_model).
+        "distortion_model_used": bool(result.get("distortion_model_used", False)),
     }
 
 
-def _distortion_hint(last, prev, since_check, recheck_every=20):
+def _distortion_hint(last, prev, since_check, recheck_every=20, field_has_distortion=False):
     """order_hint for the next frame of a batch worker (see fit_distortion), from the decisions
     of its last two frames. None = run the full cross-validation.
 
@@ -1710,11 +1970,19 @@ def _distortion_hint(last, prev, since_check, recheck_every=20):
     decision left 15-20 frames linear at mean RMS 1.3 px; checking again after it, 1 frame
     (the weak one) and 1.00 px, at the same batch time. A field that really has no distortion
     still skips the check on 18 of every 20 frames.
+
+    field_has_distortion: this worker carries SIP terms for the field (run_server's carry).
+    Then "linear" is never carried: the optics have distortion, so a linear decision says the
+    frame's stars were too few or too noisy to show it, not that it went away. Found 2026-12-27
+    on V1298 Tau 2026-12-20 SR: two such frames (36-39 stars) locked a worker linear for 20
+    frames at 0.75-0.97" from Gaia, where the cross-validation would have chosen SIP.
     """
     if last is None or since_check >= recheck_every:
         return None
     if last > 0:
         return last
+    if field_has_distortion:
+        return None
     return 0 if prev == 0 else None
 
 
@@ -1764,6 +2032,9 @@ def run_server():
     last_distortion = None
     prev_distortion = None
     since_distortion_check = 0
+    # The SIP terms this worker carries for the current field, with their solution's scale,
+    # rotation and parity (_update_carry, _seed_hints).
+    carry = None
     base_race_env = None
 
     for line in sys.stdin:
@@ -1796,15 +2067,22 @@ def run_server():
                 last_center_ra_deg = seed.get("center_ra_deg")
                 last_center_dec_deg = seed.get("center_dec_deg")
                 last_scale_arcsec = seed.get("pixel_scale_arcsec")
-            hint = _distortion_hint(last_distortion, prev_distortion, since_distortion_check)
+                # The batch's first frame's SIP terms (StarFix 2.0.0 from 2026-12-27; absent or
+                # null from older callers). solve() checks them and ignores anything malformed.
+                carry = _carry_from(seed)
+            hint = _distortion_hint(last_distortion, prev_distortion, since_distortion_check,
+                                    field_has_distortion=carry is not None)
+            seed_scale, seed_rotation = _seed_hints(carry, last_scale_arcsec, last_rotation_deg)
             result = solve(req["file"], ra, dec, float(req["radius"]),
-                            rotation_hint_deg=last_rotation_deg, parity_hint=last_parity,
+                            rotation_hint_deg=seed_rotation, parity_hint=last_parity,
                             center_hint_ra_deg=last_center_ra_deg, center_hint_dec_deg=last_center_dec_deg,
-                            scale_hint_arcsec=last_scale_arcsec, distortion_hint=hint)
+                            scale_hint_arcsec=seed_scale, distortion_hint=hint,
+                            distortion_model=carry["sip"] if carry else None)
             # solve() drops the hint for a frame of another field; that frame starts this
             # worker's distortion history afresh (its own two-in-a-row for "linear").
             if not result.get("same_field", True):
                 last_distortion = prev_distortion = None
+            carry = _update_carry(carry, result["summary"], result.get("same_field", True))
             if result.get("distortion_hint_used") is None:
                 since_distortion_check = 0
             since_distortion_check += 1

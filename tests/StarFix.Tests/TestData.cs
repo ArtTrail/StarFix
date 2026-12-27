@@ -14,6 +14,8 @@ namespace StarFix.Tests;
 ///                             master_flat_*; IMAGETYP 'BIAS' / 'DARK' / 'FLAT')
 ///   STARFIX_TEST_M15          M 15 2026-10-29 calibrated frames *_CAL_WCS.fits
 ///   STARFIX_TEST_ASTAP        folder holding astap_cli.exe with its star database
+///   STARFIX_TEST_HATP11       HAT-P-11 b 2025-09-07 SR NINA lights 0000, 0520-0535, 0604-0615 (C11,
+///                             SIP order 3 field)
 ///   STARFIX_TEST_MOBS         a MObs night folder: lights (no IMAGETYP), Darks\Dark-C-*.FITS,
 ///                             and a results folder holding MasterDark.fits and
 ///                             working_artifacts\BadPixelMask*.fits</summary>

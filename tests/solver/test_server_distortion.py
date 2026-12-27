@@ -82,17 +82,23 @@ class DistortionDecisions(unittest.TestCase):
         self.assertGreater(order(r[0]), 0)
         self.assertGreater(order(r[3]), 0)
 
+
     def test_one_weak_frame_does_not_switch_sip_off(self):
-        """The 2026-12-24 case: HD 260655 frame 0000 is weak (52 matched, decided linear) and
-        frame 0001 needs SIP order 3. With a single linear decision carried forward, 0001 and
-        the next 18 frames of that worker were fitted linear."""
-        hd = frames("STARFIX_TEST_HD260655")
+        """The 2026-12-24 case: a weak first frame decided linear, and with that single linear
+        decision carried forward the next 19 frames of the worker were fitted linear. Found on
+        HD 260655 frame 0000 (52 matched); since 2026-12-27 that frame gets order 3 (0.45" from
+        Gaia instead of 0.72"). A V1298 Tau frame (26 stars) was tried next, but its match comes
+        from a race and gave 21 stars in one run of 2026-12-27; an M 15 crop is linear every
+        time."""
+        full = frame_by_number("STARFIX_TEST_M15", "0032")
         with TempDir() as t:
-            fs = [t.copy(hd[i], f"hd_{i:04d}.fits") for i in (0, 1)]
-            r = run_server([{"file": f, "radius": 0.5} for f in fs], sip=True)
+            r = run_server([{"file": f, "radius": 0.5}
+                            for f in self.m15_crops(t, ("0030",)) + [t.copy(full, "m15_0032.fits")]], sip=True)
         self.assertTrue(all(x["ok"] for x in r), r)
-        self.assertEqual(order(r[0]), 0, "setup: frame 0000 should be linear")
+        self.assertEqual(order(r[0]), 0, "setup: the M 15 crop should be linear")
+        self.assertGreaterEqual(r[0]["num_matched"], 25, "setup: the crop should make a decision")
         self.assertGreater(order(r[1]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

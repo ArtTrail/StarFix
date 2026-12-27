@@ -21,6 +21,13 @@ class DistortionHint(unittest.TestCase):
     def test_two_linear_frames_are_carried(self):
         self.assertEqual(_distortion_hint(0, 0, 2), 0)
 
+    def test_linear_not_carried_for_a_field_with_distortion(self):
+        # 2026-12-27: V1298 Tau SR, two linear frames (36-39 stars) locked a worker linear for
+        # 20 frames although earlier frames of the field had SIP terms.
+        self.assertIsNone(_distortion_hint(0, 0, 2, field_has_distortion=True))
+        self.assertEqual(_distortion_hint(3, 0, 2, field_has_distortion=True), 3)
+        self.assertEqual(_distortion_hint(0, 0, 2, field_has_distortion=False), 0)
+
     def test_recheck_every_20(self):
         self.assertIsNone(_distortion_hint(3, 3, 20))
         self.assertIsNone(_distortion_hint(0, 0, 20))
