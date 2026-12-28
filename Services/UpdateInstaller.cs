@@ -8,7 +8,8 @@ namespace StarFix.Services;
 
 /// <summary>What the update button does next: run the Windows installer, or run the
 /// restart script that swaps in the new macOS/Linux app once StarFix has quit.</summary>
-public sealed record UpdateOutcome(bool Ok, string Reason, string? InstallerPath = null, string? RestartScript = null);
+public sealed record UpdateOutcome(bool Ok, string Reason, string? InstallerPath = null, string? RestartScript = null,
+                                   string? WorkDir = null);
 
 /// <summary>Downloads and checks an update, then gets it ready to install. Shared by the update
 /// button (MainWindowViewModel) and the headless self-test (--selftest-update), so both run
@@ -38,10 +39,8 @@ public static class UpdateInstaller
                 target = OperatingSystem.IsMacOS() ? MacBundlePath() : AppDir();
                 if (target is null)
                     return new(false, "StarFix is not running from its StarFix.app bundle");
-                // Both systems swap the whole folder, so its parent must be writable.
-                var parent = Path.GetDirectoryName(target)!;
-                if (!CanWrite(parent))
-                    return new(false, $"StarFix can't write to {parent}");
+                var refusal = CheckTarget(target);
+                if (refusal is not null) return new(false, refusal);
             }
 
             work = Path.Combine(Path.GetTempPath(), "StarFix-update-" + Guid.NewGuid().ToString("N")[..8]);
@@ -84,11 +83,9 @@ public static class UpdateInstaller
             var id = UpdateService.CheckAppIdentity(dll, info.Version);
             if (!id.Ok) return Fail(work, id.Reason);
 
-            var script = Path.Combine(Path.GetTempPath(), $"StarFix-update-{Guid.NewGuid().ToString("N")[..8]}.sh");
-            File.WriteAllText(script, OperatingSystem.IsMacOS()
-                ? MacScript(Environment.ProcessId, target!, staged, work, relaunch)
-                : LinuxScript(Environment.ProcessId, target!, staged, work, relaunch));
-            return new(true, "ok", RestartScript: script);
+            var script = Path.Combine(work, "install.sh");
+            File.WriteAllText(script, Script(Environment.ProcessId, target!, staged, work, relaunch));
+            return new(true, "ok", RestartScript: script, WorkDir: work);
         }
         catch (Exception ex)
         {
@@ -96,78 +93,109 @@ public static class UpdateInstaller
         }
     }
 
+    /// <summary>Why the folder StarFix runs from can't be swapped for the new one, or null.
+    /// The swap replaces the whole folder (macOS: StarFix.app; Linux: the folder the tarball was
+    /// unpacked into), so its parent must be writable, it must hold only StarFix's own files
+    /// (the Linux tarball is flat: unpacked into ~/Downloads, the "app folder" is ~/Downloads),
+    /// and StarFix's settings must not live inside it (ConfigService's StarFixData fallback).</summary>
+    public static string? CheckTarget(string target)
+    {
+        var parent = Path.GetDirectoryName(target);
+        if (parent is null || !CanWrite(parent))
+            return $"StarFix can't write to {parent}";
+        var data = Path.GetFullPath(ConfigService.AppDataDir).TrimEnd('/') + "/";
+        if (data.StartsWith(target.TrimEnd('/') + "/", StringComparison.Ordinal))
+            return "StarFix keeps its settings inside its own folder";
+        if (!OperatingSystem.IsMacOS())
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(target))
+            {
+                var name = Path.GetFileName(entry);
+                if (!IsStarFixFile(name))
+                    return $"StarFix's folder {target} also holds other files ({name})";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Top-level names in StarFix's Linux release folder (publish output + LICENSE):
+    /// .NET/Avalonia libraries, the StarFix program, the bundled solver, the docs folder.</summary>
+    static bool IsStarFixFile(string name) =>
+        name is "StarFix" or "createdump" or "PySolver" or "docs" or "LICENSE"
+        || name.EndsWith(".dll", StringComparison.Ordinal) || name.EndsWith(".so", StringComparison.Ordinal)
+        || name.EndsWith(".json", StringComparison.Ordinal) || name.EndsWith(".pdb", StringComparison.Ordinal);
+
     /// <summary>Starts the restart script detached (nohup, backgrounded), so it outlives StarFix,
-    /// which must quit next for the script to go ahead.</summary>
+    /// which must quit next for the script to go ahead. Throws if it could not be started.</summary>
     public static void StartRestartScript(string script)
     {
         var psi = new ProcessStartInfo("/bin/bash") { UseShellExecute = false };
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add($"nohup /bin/bash {Q(script)} >/dev/null 2>&1 &");
-        using var p = Process.Start(psi);
-        p?.WaitForExit(5000);
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("bash did not start");
+        if (!p.WaitForExit(5000) || p.ExitCode != 0)
+            throw new InvalidOperationException("the install step did not start");
+    }
+
+    /// <summary>Removes a prepared update that won't be installed.</summary>
+    public static void Discard(UpdateOutcome outcome)
+    {
+        try { if (outcome.WorkDir is not null) Directory.Delete(outcome.WorkDir, true); } catch { }
     }
 
     /// <summary>Where the restart script writes what it did, for Diagnostics.</summary>
     public static string LogPath => Path.Combine(ConfigService.AppDataDir, "logs", "update.log");
 
-    static string MacScript(int pid, string bundle, string staged, string work, bool relaunch) => $$"""
-        #!/bin/bash
-        # StarFix update: wait for StarFix to quit, swap in the new StarFix.app, reopen it.
-        mkdir -p {{Q(Path.GetDirectoryName(LogPath)!)}}
-        exec >> {{Q(LogPath)}} 2>&1
-        {{WaitForQuit(pid, work)}}
-        B={{Q(bundle)}}
-        {{TakeLock("$B", work)}}
-        rm -rf "$B.new" "$B.old"
-        if ditto {{Q(staged)}} "$B.new" && mv "$B" "$B.old" && mv "$B.new" "$B"; then
-            rm -rf "$B.old"; echo "$(date) installed $B"
-            {{(relaunch ? "open \"$B\"" : "echo \"relaunch skipped\"")}}
-        else
-            [ -d "$B" ] || mv "$B.old" "$B"; rm -rf "$B.new"; echo "$(date) FAILED; kept the old StarFix"
-        fi
-        rm -rf {{Q(work)}}
-        rmdir "$LOCK" 2>/dev/null
-        rm -f "$0"
-        """;
-
-    static string LinuxScript(int pid, string appDir, string staged, string work, bool relaunch) => $$"""
-        #!/bin/bash
-        # StarFix update: wait for StarFix to quit, copy the new files over the app folder, start it.
-        mkdir -p {{Q(Path.GetDirectoryName(LogPath)!)}}
-        exec >> {{Q(LogPath)}} 2>&1
-        {{WaitForQuit(pid, work)}}
-        A={{Q(appDir)}}
-        {{TakeLock("$A", work)}}
-        rm -rf "$A.new" "$A.old"
-        # Copy the new folder next to the old one, then swap; the old one stays until the new one is in place.
-        if cp -a {{Q(staged)}} "$A.new" && mv "$A" "$A.old" && mv "$A.new" "$A"; then
-            rm -rf "$A.old"; echo "$(date) installed $A"
-            {{(relaunch ? "(cd \"$A\" && nohup ./StarFix >/dev/null 2>&1 &)" : "echo \"relaunch skipped\"")}}
-        else
-            [ -d "$A" ] || mv "$A.old" "$A"; rm -rf "$A.new"; echo "$(date) FAILED; kept the old StarFix"
-        fi
-        rm -rf {{Q(work)}}
-        rmdir "$LOCK" 2>/dev/null
-        rm -f "$0"
-        """;
-
-    /// <summary>Waits up to 5 minutes for StarFix to quit; if it is still running, installs nothing.</summary>
-    static string WaitForQuit(int pid, string work) => $$"""
-        echo "$(date) StarFix update: waiting for process {{pid}}"
-        for i in $(seq 1 1200); do kill -0 {{pid}} 2>/dev/null || break; sleep 0.25; done
-        if kill -0 {{pid}} 2>/dev/null; then echo "$(date) StarFix did not quit; update not installed"; rm -rf {{Q(work)}}; rm -f "$0"; exit 1; fi
-        """;
-
-    /// <summary>One update at a time per install (two StarFix windows can each start one):
-    /// mkdir is atomic, so the second script waits for the first, then installs its own copy.
-    /// A lock older than 30 minutes is left from a script that was killed, and is taken over.</summary>
-    static string TakeLock(string target, string work) => $$"""
-        LOCK="{{target}}.updating"
-        GOT=0
-        for i in $(seq 1 1200); do mkdir "$LOCK" 2>/dev/null && { GOT=1; break; }
-            [ -n "$(find "$LOCK" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$LOCK" 2>/dev/null; sleep 0.25; done
-        [ $GOT = 1 ] || { echo "$(date) could not lock {{target}}; update not installed"; rm -rf {{Q(work)}}; rm -f "$0"; exit 1; }
-        """;
+    /// <summary>The restart script (bash; macOS and Linux). In order:
+    /// 1. wait up to 5 min for this StarFix to quit, else install nothing;
+    /// 2. take the per-install lock (mkdir is atomic), so two StarFix windows that each started
+    ///    an update install one at a time; a lock over 30 min old is from a killed script;
+    /// 3. if the installed copy is already identical to this update (another window's script
+    ///    installed it), stop;
+    /// 4. wait up to 5 min for every other program running from the folder (another StarFix
+    ///    window, a solver) to quit, else install nothing;
+    /// 5. copy the new app next to the old one, then swap; the old one stays until the new one is
+    ///    in place and is put back if any step fails;
+    /// 6. start StarFix again (the new one, or the old one if the swap failed).</summary>
+    static string Script(int pid, string target, string staged, string work, bool relaunch)
+    {
+        bool mac = OperatingSystem.IsMacOS();
+        // Programs running from the folder: macOS ps comm= is the executable's full path;
+        // Linux /proc/<pid>/exe links to it (other users' processes are unreadable and skipped).
+        string busy = mac
+            ? """busy() { ps -axo comm= | awk -v d="$T/" 'index($0,d)==1{f=1} END{exit !f}'; }"""
+            : """busy() { for e in /proc/[0-9]*/exe; do case "$(readlink "$e" 2>/dev/null)" in "$T"/*) return 0;; esac; done; return 1; }""";
+        string copy = mac
+            ? """ditto "$S" "$T.new" """
+            : """cp -a "$S" "$T.new" && chmod 755 "$T.new/StarFix" "$T.new/PySolver/solve/solve" """;
+        string start = !relaunch ? """echo "relaunch skipped" """
+            : mac ? """open "$T" """
+            : """(cd "$T" && nohup ./StarFix >/dev/null 2>&1 &)""";
+        return $$"""
+            #!/bin/bash
+            mkdir -p {{Q(Path.GetDirectoryName(LogPath)!)}}
+            exec >> {{Q(LogPath)}} 2>&1
+            T={{Q(target)}}; S={{Q(staged)}}; W={{Q(work)}}; LOCK="$T.updating"; GOT=0
+            finish() { [ $GOT = 1 ] && rmdir "$LOCK" 2>/dev/null; rm -rf "$W"; exit "$1"; }
+            start_app() { {{start}}; }
+            {{busy}}
+            echo "$(date) StarFix update: waiting for process {{pid}}"
+            for i in $(seq 1 1200); do kill -0 {{pid}} 2>/dev/null || break; sleep 0.25; done
+            if kill -0 {{pid}} 2>/dev/null; then echo "$(date) StarFix did not quit; update not installed"; finish 1; fi
+            for i in $(seq 1 1200); do mkdir "$LOCK" 2>/dev/null && { GOT=1; break; }
+                [ -n "$(find "$LOCK" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$LOCK" 2>/dev/null; sleep 0.25; done
+            if [ $GOT != 1 ]; then echo "$(date) another update of $T did not finish; update not installed"; start_app; finish 1; fi
+            if diff -rq "$S" "$T" >/dev/null 2>&1; then echo "$(date) $T is already this version"; finish 0; fi
+            for i in $(seq 1 1200); do busy || break; sleep 0.25; done
+            if busy; then echo "$(date) another StarFix is still running from $T; update not installed"; finish 1; fi
+            rm -rf "$T.new" "$T.old"
+            if {{copy}} && mv "$T" "$T.old" && mv "$T.new" "$T"; then
+                rm -rf "$T.old"; echo "$(date) installed $T"; start_app; finish 0
+            else
+                [ -d "$T" ] || mv "$T.old" "$T"; rm -rf "$T.new"; echo "$(date) FAILED; kept the old StarFix"; start_app; finish 1
+            fi
+            """;
+    }
 
     /// <summary>The .app bundle StarFix runs from: .../StarFix.app/Contents/MacOS/ → .../StarFix.app.</summary>
     static string? MacBundlePath()

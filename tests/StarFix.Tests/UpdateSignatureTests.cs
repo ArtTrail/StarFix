@@ -134,6 +134,27 @@ public class UpdateSignatureTests
         Assert.True(UpdateService.CheckAppIdentity(typeof(StarFix.AppVersion).Assembly.Location, StarFix.AppVersion.Version).Ok);
     }
 
+    /// <summary>The Linux swap replaces the whole folder StarFix runs from, so a folder holding
+    /// anything but StarFix's own files (StarFix unpacked into ~/Downloads, say) is refused,
+    /// using the real release folder's names (publish/win-x64 stands in for the flat tarball).</summary>
+    [Fact]
+    public void FolderWithOtherFilesIsRefused()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sf-target-" + Guid.NewGuid().ToString("N")[..8]);
+        var app = Path.Combine(root, "StarFix");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(app, "PySolver"));
+            Directory.CreateDirectory(Path.Combine(app, "docs"));
+            foreach (var f in new[] { "StarFix", "createdump", "LICENSE", "StarFix.dll", "libSkiaSharp.so", "StarFix.deps.json", "StarFix.pdb" })
+                File.WriteAllText(Path.Combine(app, f), "");
+            Assert.Null(UpdateInstaller.CheckTarget(app));
+            File.WriteAllText(Path.Combine(app, "holiday photos.zip"), "");
+            Assert.Contains("holiday photos.zip", UpdateInstaller.CheckTarget(app));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Fact]
     public void GarbageSignatureIsRefused()
     {

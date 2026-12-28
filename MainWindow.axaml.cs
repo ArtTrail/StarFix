@@ -28,12 +28,8 @@ public partial class MainWindow : Window
             Vm.Solve.ConfirmAlreadySolvedFunc = () => ConfirmDialog.ShowAsync(this, "Already Solved",
                 "This file already appears solved. Continue anyway (it'll be re-solved), or cancel?");
             Vm.LaunchInstallerAndExit = LaunchInstallerAndExit;
-            Vm.RestartToInstall = script =>
-            {
-                try { UpdateInstaller.StartRestartScript(script); }
-                catch (Exception ex) { SessionLogService.Write($"[Update] Failed to start the restart script: {ex}"); return; }
+            Vm.QuitForUpdate = () =>
                 (Avalonia.Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
-            };
             _ = Vm.RunStartupUpdateCheckAsync();
         };
         Opened += async (_, _) => await ShowWhatsNewAsync();

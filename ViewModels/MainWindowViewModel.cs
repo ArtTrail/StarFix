@@ -47,9 +47,9 @@ public partial class MainWindowViewModel : ViewModelBase
     /// upgrade handling (fixed AppId) takes it from there — no separate uninstall needed.</summary>
     public Action<string>? LaunchInstallerAndExit { get; set; }
 
-    /// <summary>Set by MainWindow (macOS/Linux) — starts the restart script that installs the
-    /// unpacked update once StarFix has quit, then quits.</summary>
-    public Action<string>? RestartToInstall { get; set; }
+    /// <summary>Set by MainWindow (macOS/Linux) — quits StarFix once the restart script that
+    /// installs the unpacked update is running; the script waits for the quit.</summary>
+    public Action? QuitForUpdate { get; set; }
 
     public async Task RunStartupUpdateCheckAsync()
     {
@@ -136,8 +136,18 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         else
         {
+            try { UpdateInstaller.StartRestartScript(outcome.RestartScript!); }
+            catch (Exception ex)
+            {
+                UpdateInstaller.Discard(outcome);
+                IsUpdateDownloading = false;
+                UpdateStatusText = $"Update not installed: {ex.Message}. Download it from the StarFix releases page on GitHub instead.";
+                IsUpdateMessageVisible = true;
+                SessionLogService.Write($"[Update] Could not start the install step: {ex}");
+                return;
+            }
             SessionLogService.Write($"[Update] Signature verified; restarting to install (log: {UpdateInstaller.LogPath}).");
-            RestartToInstall?.Invoke(outcome.RestartScript!);
+            QuitForUpdate?.Invoke();
         }
     }
 
