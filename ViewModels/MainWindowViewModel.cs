@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.IO;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -87,6 +88,27 @@ public partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     private void DismissUpdateMessage() => IsUpdateMessageVisible = false;
 
+    // Set while the update downloads and unpacks (UpdateInstaller.PrepareAsync), which runs off the UI
+    // thread, so the window can be closed meanwhile. Closing then stops the update first
+    // (StopUpdateBeforeClosing).
+    private CancellationTokenSource? _updateCts;
+    private bool _closeAfterUpdate;
+
+    /// <summary>For the window's Closing: while the update is downloading or unpacking, stop it and
+    /// return true (the window stays open until the update has cleaned up: the download deleted, a
+    /// mounted DMG detached; then StarFix quits). Else false.</summary>
+    public bool StopUpdateBeforeClosing()
+    {
+        // A second close while it stops goes ahead: unpacking (hdiutil, ditto, tar) can't be stopped part way, and
+        // if it hangs the window must still close.
+        if (_updateCts is null || _closeAfterUpdate) return false;
+        _closeAfterUpdate = true;
+        SessionLogService.Write("[Update] Window closed during the update: stopping the update first");
+        UpdateStatusText = "Stopping the update — StarFix closes when it has cleaned up…";
+        _updateCts.Cancel();
+        return true;
+    }
+
     [RelayCommand]
     private async Task DownloadAndInstallUpdate()
     {
@@ -117,8 +139,27 @@ public partial class MainWindowViewModel : ViewModelBase
         // Downloads, checks the signature and that it is the StarFix version announced, and on
         // macOS/Linux unpacks it (UpdateInstaller). Nothing is installed if any check fails.
         UpdateOutcome outcome;
-        try { outcome = await UpdateInstaller.PrepareAsync(_pendingUpdate, progress); }
+        // Off the UI thread: checking the folder, hashing the download and unpacking it (hdiutil,
+        // ditto, tar) block.
+        var pending = _pendingUpdate;
+        _updateCts = new CancellationTokenSource();
+        var ct = _updateCts.Token;
+        try { outcome = await Task.Run(() => UpdateInstaller.PrepareAsync(pending, progress, ct: ct)); }
         catch (Exception ex) { outcome = new UpdateOutcome(false, ex.Message); }
+        finally { _updateCts.Dispose(); _updateCts = null; }
+        if (_closeAfterUpdate)
+        {
+            UpdateInstaller.Discard(outcome);   // a refused one has already been removed
+            SessionLogService.Write("[Update] Update stopped; closing");
+            // The update banner is back as it was, in case the close is cancelled after all (a question about a
+            // run in progress, answered Cancel).
+            _closeAfterUpdate   = false;
+            IsUpdateDownloading = false;
+            IsUpdateAvailable   = true;
+            UpdateStatusText    = "";
+            QuitForUpdate?.Invoke();
+            return;
+        }
         if (!outcome.Ok)
         {
             IsUpdateDownloading = false;
@@ -136,7 +177,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         else
         {
-            try { UpdateInstaller.StartRestartScript(outcome.RestartScript!); }
+            try { await Task.Run(() => UpdateInstaller.StartRestartScript(outcome.RestartScript!)); }
             catch (Exception ex)
             {
                 // After a timeout the script may still start: mark the update cancelled so it

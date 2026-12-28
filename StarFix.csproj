@@ -54,4 +54,9 @@
     </PackageReference>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.1" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The tests call UpdateInstaller.Script (the restart script's text). -->
+    <InternalsVisibleTo Include="StarFix.Tests" />
+  </ItemGroup>
+
 </Project>

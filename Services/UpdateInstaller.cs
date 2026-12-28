@@ -52,7 +52,7 @@ public static class UpdateInstaller
             {
                 var w = await UpdateService.VerifyInstallerAsync(download, info.SignatureUrl, info.Version, ct);
                 if (!w.Ok) return Fail(work, w.Reason);
-                return new(true, "ok", InstallerPath: download);
+                return new(true, "ok", InstallerPath: download, WorkDir: work);
             }
 
             var signed = await UpdateService.VerifySignatureAsync(download, info.SignatureUrl, ct);
@@ -123,11 +123,12 @@ public static class UpdateInstaller
     }
 
     /// <summary>Top-level names in StarFix's Linux release folder (publish output + LICENSE):
-    /// .NET/Avalonia libraries, the StarFix program, the bundled solver, the docs folder.</summary>
+    /// .NET/Avalonia libraries, the StarFix program, the bundled solver, the docs folder. The only
+    /// .json files are StarFix's own two: any other is the user's, and the swap would delete it.</summary>
     static bool IsStarFixFile(string name) =>
         name is "StarFix" or "createdump" or "PySolver" or "docs" or "LICENSE"
         || name.EndsWith(".dll", StringComparison.Ordinal) || name.EndsWith(".so", StringComparison.Ordinal)
-        || name.EndsWith(".json", StringComparison.Ordinal) || name.EndsWith(".pdb", StringComparison.Ordinal);
+        || name is "StarFix.deps.json" or "StarFix.runtimeconfig.json" || name.EndsWith(".pdb", StringComparison.Ordinal);
 
     /// <summary>Starts the restart script detached (nohup, backgrounded), so it outlives StarFix,
     /// which must quit next for the script to go ahead. Throws if it could not be started.</summary>
@@ -172,7 +173,7 @@ public static class UpdateInstaller
     static string? FindLockTool()
     {
         var candidates = OperatingSystem.IsMacOS()
-            ? new[] { ("/usr/bin/lockf", new[] { "-t", "0" }) }
+            ? new[] { ("/usr/bin/lockf", new[] { "-k", "-t", "0" }) }
             : new[] { ("/usr/bin/flock", new[] { "-o", "-n" }),
                       ("/bin/flock",     new[] { "-o", "-n" }) };
         foreach (var (tool, opts) in candidates)
@@ -230,7 +231,7 @@ public static class UpdateInstaller
     ///    the lock until it shows as running, so a waiting update sees it.
     /// The started StarFix never holds the lock: flock -o closes it before running the script,
     /// and macOS open(1) has StarFix launched by the system, not by the script.</summary>
-    static string Script(int pid, string target, string staged, string work, bool relaunch, string lockTool)
+    internal static string Script(int pid, string target, string staged, string work, bool relaunch, string lockTool)
     {
         bool mac = OperatingSystem.IsMacOS();
         // Programs running from the folder: macOS ps comm= is the executable's full path (-ww: not
@@ -243,11 +244,13 @@ public static class UpdateInstaller
             ? """app_running() { ps -ww -axo comm= | grep -Fxq "$T/Contents/MacOS/StarFix"; }"""
             : """app_running() { for e in /proc/[0-9]*/exe; do [ "$(readlink "$e" 2>/dev/null)" = "$T/StarFix" ] && return 0; done; return 1; }""";
         // Run the locked part, waiting for the lock as long as it takes.
-        // lockf(1): waits by default, removes the lock file after.
+        // lockf(1): waits by default; "-k" keeps the lock file after. Without it lockf removes the
+        // file, and an update waiting on the removed file and one that makes a new file could both
+        // hold "the" lock and swap at once.
         // flock(1): waits by default; "-o" closes the lock's file descriptor before running the
         // command (flock itself keeps the lock until the command ends).
         string locked = mac
-            ? $"""{Q(lockTool)} "$LOCK" /bin/bash "$0" locked"""
+            ? $"""{Q(lockTool)} -k "$LOCK" /bin/bash "$0" locked"""
             : $"""{Q(lockTool)} -o "$LOCK" /bin/bash "$0" locked""";
         string copy = mac
             ? """ditto "$S" "$T.new" """
@@ -255,7 +258,9 @@ public static class UpdateInstaller
         string start = !relaunch ? """echo "relaunch skipped" """
             : (mac ? """open "$T" """ : """(cd "$T" && nohup ./StarFix >/dev/null 2>&1 &)""")
               + """; for i in $(seq 1 80); do app_running && break; sleep 0.25; done""";
-        return $$"""
+        // bash needs LF line endings. A raw string keeps this source file's, which are CRLF in a
+        // Windows checkout (core.autocrlf), and the Linux and macOS builds are made from such checkouts.
+        return ($$"""
             #!/bin/bash
             mkdir -p {{Q(Path.GetDirectoryName(LogPath)!)}}
             exec >> {{Q(LogPath)}} 2>&1
@@ -288,7 +293,7 @@ public static class UpdateInstaller
             esac
             rm -rf "$W"
             exit $rc
-            """;
+            """).ReplaceLineEndings("\n");
     }
 
     /// <summary>The .app bundle StarFix runs from: .../StarFix.app/Contents/MacOS/ → .../StarFix.app.</summary>

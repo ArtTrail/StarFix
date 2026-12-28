@@ -33,6 +33,13 @@ public partial class MainWindow : Window
             _ = Vm.RunStartupUpdateCheckAsync();
         };
         Opened += async (_, _) => await ShowWhatsNewAsync();
+        // The update downloading or unpacking: it stops and cleans up first (a mounted DMG detached,
+        // the download deleted), then StarFix quits. Not when Windows is shutting down.
+        Closing += (_, e) =>
+        {
+            if (e.CloseReason != WindowCloseReason.OSShutdown && DataContext is MainWindowViewModel vm && vm.StopUpdateBeforeClosing())
+                e.Cancel = true;
+        };
     }
 
     /// <summary>The first time a version runs, its short "What's New" list (WhatsNewData);

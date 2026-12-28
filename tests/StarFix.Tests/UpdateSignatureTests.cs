@@ -151,8 +151,24 @@ public class UpdateSignatureTests
             Assert.Null(UpdateInstaller.CheckTarget(app));
             File.WriteAllText(Path.Combine(app, "holiday photos.zip"), "");
             Assert.Contains("holiday photos.zip", UpdateInstaller.CheckTarget(app));
+            File.Delete(Path.Combine(app, "holiday photos.zip"));
+            // A user's own .json beside the program would be deleted by the swap (#24).
+            File.WriteAllText(Path.Combine(app, "StarFix.runtimeconfig.json"), "");
+            Assert.Null(UpdateInstaller.CheckTarget(app));
+            File.WriteAllText(Path.Combine(app, "m42 results.json"), "{}");
+            Assert.Contains("m42 results.json", UpdateInstaller.CheckTarget(app));
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    /// <summary>The restart script runs in bash, so it has LF line endings whatever this
+    /// checkout's are (#24).</summary>
+    [Fact]
+    public void RestartScriptHasLfLineEndings()
+    {
+        var script = UpdateInstaller.Script(1234, "/opt/sf", "/tmp/w/app", "/tmp/w", true, "/usr/bin/flock");
+        Assert.StartsWith("#!/bin/bash\n", script);
+        Assert.DoesNotContain('\r', script);
     }
 
     [Fact]
@@ -170,8 +186,10 @@ public class UpdateButtonTests
 {
     static string Fx(string name) => Path.Combine(AppContext.BaseDirectory, "fixtures", "update", name);
 
-    static async Task<(string? launched, string status)> Run(byte[] installer, byte[]? sig, string version = "9.9.9")
+    static async Task<(string? launched, string status)> Run(byte[] installer, byte[]? sig, string version = "9.9.9",
+                                                             Action<StarFix.ViewModels.MainWindowViewModel>? whenSigAsked = null)
     {
+        StarFix.ViewModels.MainWindowViewModel? running = null;
         // A random port can already be taken by another test's server: try others until one starts.
         System.Net.HttpListener http = null!;
         string prefix = "";
@@ -191,6 +209,7 @@ public class UpdateButtonTests
                 System.Net.HttpListenerContext ctx;
                 try { ctx = await http.GetContextAsync(); } catch { return; }
                 var body = ctx.Request.Url!.AbsolutePath.EndsWith(".sig") ? sig : installer;
+                if (body == sig && running is not null) whenSigAsked?.Invoke(running);
                 if (body is null) ctx.Response.StatusCode = 404;
                 else { ctx.Response.ContentLength64 = body.Length; await ctx.Response.OutputStream.WriteAsync(body); }
                 ctx.Response.Close();
@@ -200,6 +219,7 @@ public class UpdateButtonTests
         var name = $"StarFix-Setup-test-{Guid.NewGuid():N}.exe";
         var info = new UpdateInfo(version, name, prefix + name, sig is null ? null : prefix + name + ".sig");
         var vm = new StarFix.ViewModels.MainWindowViewModel();
+        running = vm;
         typeof(StarFix.ViewModels.MainWindowViewModel)
             .GetField("_pendingUpdate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .SetValue(vm, info);
@@ -251,6 +271,24 @@ public class UpdateButtonTests
         var (launched, status) = await Run(bytes, File.ReadAllBytes(Fx("signed-sample.bin.sig")));
         Assert.Null(launched);
         Assert.StartsWith("Update not installed", status);
+    }
+
+    /// <summary>Closing the window while the update downloads stops it: nothing is launched, the
+    /// download is deleted (Run checks), and StarFix then quits.</summary>
+    [Fact]
+    public async Task ClosingDuringUpdateStopsItAndQuits()
+    {
+        bool? heldOpen = null, secondHeld = null; var quits = 0;
+        StarFix.ViewModels.MainWindowViewModel? seen = null;
+        var (launched, _) = await Run(File.ReadAllBytes(Fx("signed-sample.bin")), File.ReadAllBytes(Fx("signed-sample.bin.sig")),
+            whenSigAsked: vm => { seen = vm; vm.QuitForUpdate = () => quits++; heldOpen = vm.StopUpdateBeforeClosing(); secondHeld = vm.StopUpdateBeforeClosing(); });
+        Assert.Null(launched);
+        Assert.True(heldOpen);
+        Assert.Equal(1, quits);
+        Assert.False(secondHeld);                       // a second close goes ahead (unpacking may hang)
+        Assert.True(seen!.IsUpdateAvailable);            // the banner is back if the close is then cancelled
+        Assert.False(seen.IsUpdateDownloading);
+        Assert.False(new StarFix.ViewModels.MainWindowViewModel().StopUpdateBeforeClosing());
     }
 
     [Fact]
