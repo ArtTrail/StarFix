@@ -216,9 +216,10 @@ public static class UpdateInstaller
     /// 1. wait up to 5 min for this StarFix to quit, else install nothing; stop if StarFix
     ///    cancelled the update or its files are gone;
     /// 2. run steps 3-6 under the system file lock "&lt;app&gt;.update.lock" (one per install), so
-    ///    two updates of the same StarFix run one at a time. The wait has no limit: a holder's
-    ///    steps are bounded (step 4 gives up after 5 min), and the kernel frees the lock if the
-    ///    holder dies, so every start of StarFix happens under the lock;
+    ///    two updates of the same StarFix run one at a time. The wait has no limit, so every
+    ///    start of StarFix happens under the lock: step 4 gives up after 5 min and the kernel
+    ///    frees the lock if the holder dies. Known limit: if the holder's copy hangs (a stalled
+    ///    network drive), a second queued update waits with it and StarFix stays closed;
     /// 3. if the installed copy is already identical to this update (another update installed
     ///    it), start StarFix unless it is open, and stop;
     /// 4. wait up to 5 min for every other program running from the folder (another StarFix
