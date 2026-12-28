@@ -101,7 +101,7 @@ public static class UpdateInstaller
     public static string? CheckTarget(string target)
     {
         if (!OperatingSystem.IsWindows() && LockTool() is null)
-            return OperatingSystem.IsMacOS() ? "this Mac has no lockf" : "this system has no flock (util-linux 2.26 or later)";
+            return OperatingSystem.IsMacOS() ? "this Mac has no lockf" : "this system has no flock (util-linux)";
         if (!OperatingSystem.IsWindows() && OtherWindowsOpen() > 0)
             return "another StarFix window is open; close the other StarFix windows first";
         var parent = Path.GetDirectoryName(target);
@@ -168,13 +168,13 @@ public static class UpdateInstaller
     static string? _lockTool;
 
     /// <summary>Runs the lock tool once with the exact options the script uses, on a scratch
-    /// file: util-linux flock before 2.26 (no -E) and busybox flock fail this and are refused.</summary>
+    /// file (-n / -t 0 only so the probe never waits): a flock without -o (busybox) fails this.</summary>
     static string? FindLockTool()
     {
         var candidates = OperatingSystem.IsMacOS()
             ? new[] { ("/usr/bin/lockf", new[] { "-t", "0" }) }
-            : new[] { ("/usr/bin/flock", new[] { "-o", "-w", "0", "-E", "75" }),
-                      ("/bin/flock",     new[] { "-o", "-w", "0", "-E", "75" }) };
+            : new[] { ("/usr/bin/flock", new[] { "-o", "-n" }),
+                      ("/bin/flock",     new[] { "-o", "-n" }) };
         foreach (var (tool, opts) in candidates)
         {
             if (!File.Exists(tool)) continue;
@@ -216,8 +216,9 @@ public static class UpdateInstaller
     /// 1. wait up to 5 min for this StarFix to quit, else install nothing; stop if StarFix
     ///    cancelled the update or its files are gone;
     /// 2. run steps 3-6 under the system file lock "&lt;app&gt;.update.lock" (one per install), so
-    ///    two updates of the same StarFix run one at a time; give up after 15 min and start
-    ///    StarFix unless it is open;
+    ///    two updates of the same StarFix run one at a time. The wait has no limit: a holder's
+    ///    steps are bounded (step 4 gives up after 5 min), and the kernel frees the lock if the
+    ///    holder dies, so every start of StarFix happens under the lock;
     /// 3. if the installed copy is already identical to this update (another update installed
     ///    it), start StarFix unless it is open, and stop;
     /// 4. wait up to 5 min for every other program running from the folder (another StarFix
@@ -240,13 +241,13 @@ public static class UpdateInstaller
         string appRunning = mac
             ? """app_running() { ps -ww -axo comm= | grep -Fxq "$T/Contents/MacOS/StarFix"; }"""
             : """app_running() { for e in /proc/[0-9]*/exe; do [ "$(readlink "$e" 2>/dev/null)" = "$T/StarFix" ] && return 0; done; return 1; }""";
-        // Run the locked part, waiting up to 15 min for the lock; exit code 75 if it never came.
-        // lockf(1): "-t seconds", exits EX_TEMPFAIL (75) on timeout, removes the lock file after.
-        // flock(1): "-w seconds", "-E code" sets the timeout exit code, "-o" closes the lock's file
-        // descriptor before running the command (flock itself keeps the lock until it ends).
+        // Run the locked part, waiting for the lock as long as it takes.
+        // lockf(1): waits by default, removes the lock file after.
+        // flock(1): waits by default; "-o" closes the lock's file descriptor before running the
+        // command (flock itself keeps the lock until the command ends).
         string locked = mac
-            ? $"""{Q(lockTool)} -t 900 "$LOCK" /bin/bash "$0" locked"""
-            : $"""{Q(lockTool)} -o -w 900 -E 75 "$LOCK" /bin/bash "$0" locked""";
+            ? $"""{Q(lockTool)} "$LOCK" /bin/bash "$0" locked"""
+            : $"""{Q(lockTool)} -o "$LOCK" /bin/bash "$0" locked""";
         string copy = mac
             ? """ditto "$S" "$T.new" """
             : """cp -a "$S" "$T.new" && chmod 755 "$T.new/StarFix" "$T.new/PySolver/solve/solve" """;
@@ -269,9 +270,9 @@ public static class UpdateInstaller
                 if busy; then echo "$(date) another StarFix is still running from $T; update not installed"; app_running || start_app; exit 12; fi
                 rm -rf "$T.new" "$T.old"
                 if {{copy}} && mv "$T" "$T.old" && mv "$T.new" "$T"; then
-                    rm -rf "$T.old"; echo "$(date) installed $T"; start_app; exit 0
+                    rm -rf "$T.old"; echo "$(date) installed $T"; app_running || start_app; exit 0
                 fi
-                [ -d "$T" ] || mv "$T.old" "$T"; rm -rf "$T.new"; echo "$(date) FAILED; kept the old StarFix"; start_app; exit 11
+                [ -d "$T" ] || mv "$T.old" "$T"; rm -rf "$T.new"; echo "$(date) FAILED; kept the old StarFix"; app_running || start_app; exit 11
             fi
             echo "$(date) StarFix update: waiting for process {{pid}}"
             for i in $(seq 1 1200); do kill -0 {{pid}} 2>/dev/null || break; sleep 0.25; done
@@ -281,8 +282,8 @@ public static class UpdateInstaller
             rc=$?
             case $rc in
                 0|10|11|12) ;;
-                75) echo "$(date) another update of $T did not finish; update not installed"; app_running || start_app ;;
-                *)  echo "$(date) the install step failed (exit $rc); update not installed"; app_running || start_app ;;
+                # The lock step itself failed (the locked part never ran): start StarFix again.
+                *) echo "$(date) the install step failed (exit $rc); update not installed"; app_running || start_app ;;
             esac
             rm -rf "$W"
             exit $rc
