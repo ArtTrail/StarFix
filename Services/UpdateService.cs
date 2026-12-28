@@ -85,8 +85,9 @@ public static class UpdateService
             if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase)) url = u;
             else if (string.Equals(name, wanted + ".sig", StringComparison.OrdinalIgnoreCase)) sigUrl = u;
         }
-        if (url.Length == 0) return null;
-        return new UpdateInfo(latestVersion, wanted, url, sigUrl.Length == 0 ? null : sigUrl, page);
+        // No asset for this system (missing or misnamed): the update still exists; DownloadUrl
+        // is empty and the update button opens the release page instead.
+        return new UpdateInfo(latestVersion, wanted, url, url.Length == 0 || sigUrl.Length == 0 ? null : sigUrl, page);
     }
 
     // Public half of the ArtTrail release-signing keypair (ECDSA P-256, SPKI base64) — the same

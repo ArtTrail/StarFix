@@ -110,6 +110,30 @@ public class UpdateSignatureTests
         Assert.False(UpdateService.CheckAppIdentity(Path.Combine(Path.GetTempPath(), "no-such", "StarFix.dll"), "2.0.1").Ok);
     }
 
+    /// <summary>A newer release without this system's file still counts as an update (the button
+    /// then opens the release page); it must not read as "up to date".</summary>
+    [Fact]
+    public void NewerReleaseWithoutThisSystemsFileIsStillAnUpdate()
+    {
+        var info = UpdateService.ParseRelease(File.ReadAllText(Fx("starfix-v2.0.0-release.json")), "1.1.1",
+                                              v => $"StarFix-v{v}-freebsd-x64.tar.gz");
+        Assert.NotNull(info);
+        Assert.Equal("", info!.DownloadUrl);
+        Assert.Null(info.SignatureUrl);
+        Assert.Equal("https://github.com/ArtTrail/StarFix/releases/tag/v2.0.0", info.ReleasePageUrl);
+    }
+
+    /// <summary>One version everywhere: AppVersion, the csproj Version the macOS/Linux updater
+    /// reads from StarFix.dll, and the installer (installer\StarFix.iss MyAppVersion).</summary>
+    [Fact]
+    public void VersionsAgree()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var iss = File.ReadAllText(Path.Combine(root, "installer", "StarFix.iss"));
+        Assert.Contains($"#define MyAppVersion \"{StarFix.AppVersion.Version}\"", iss);
+        Assert.True(UpdateService.CheckAppIdentity(typeof(StarFix.AppVersion).Assembly.Location, StarFix.AppVersion.Version).Ok);
+    }
+
     [Fact]
     public void GarbageSignatureIsRefused()
     {

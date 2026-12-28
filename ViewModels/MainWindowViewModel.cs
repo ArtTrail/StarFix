@@ -91,6 +91,14 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task DownloadAndInstallUpdate()
     {
         if (_pendingUpdate is null) return;
+        if (string.IsNullOrEmpty(_pendingUpdate.DownloadUrl))
+        {
+            // The release has no download for this system: the release page has the files.
+            SessionLogService.Write($"[Update] No {_pendingUpdate.AssetName} in the release; opening the release page");
+            IsUpdateAvailable = false;
+            OpenReleasePage();
+            return;
+        }
         SessionLogService.Write($"[Update] Downloading {_pendingUpdate.AssetName}");
 
         IsUpdateAvailable = false;
@@ -108,7 +116,9 @@ public partial class MainWindowViewModel : ViewModelBase
         });
         // Downloads, checks the signature and that it is the StarFix version announced, and on
         // macOS/Linux unpacks it (UpdateInstaller). Nothing is installed if any check fails.
-        var outcome = await UpdateInstaller.PrepareAsync(_pendingUpdate, progress);
+        UpdateOutcome outcome;
+        try { outcome = await UpdateInstaller.PrepareAsync(_pendingUpdate, progress); }
+        catch (Exception ex) { outcome = new UpdateOutcome(false, ex.Message); }
         if (!outcome.Ok)
         {
             IsUpdateDownloading = false;
@@ -129,5 +139,12 @@ public partial class MainWindowViewModel : ViewModelBase
             SessionLogService.Write($"[Update] Signature verified; restarting to install (log: {UpdateInstaller.LogPath}).");
             RestartToInstall?.Invoke(outcome.RestartScript!);
         }
+    }
+
+    private void OpenReleasePage()
+    {
+        var url = _pendingUpdate?.ReleasePageUrl ?? "https://github.com/ArtTrail/StarFix/releases/latest";
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception ex) { SessionLogService.Write($"[Update] Could not open {url}: {ex.Message}"); }
     }
 }

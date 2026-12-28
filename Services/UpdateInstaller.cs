@@ -27,22 +27,26 @@ public static class UpdateInstaller
     public static async Task<UpdateOutcome> PrepareAsync(UpdateInfo info, IProgress<(long done, long total)>? progress,
                                                          bool relaunch = true, CancellationToken ct = default)
     {
-        string? target = null;
-        if (!OperatingSystem.IsWindows())
-        {
-            target = OperatingSystem.IsMacOS() ? MacBundlePath() : AppDir();
-            if (target is null)
-                return new(false, "StarFix is not running from its StarFix.app bundle");
-            var parent = OperatingSystem.IsMacOS() ? Path.GetDirectoryName(target)! : target;
-            if (!CanWrite(parent))
-                return new(false, $"StarFix can't write to {parent}");
-        }
-
-        var work = Path.Combine(Path.GetTempPath(), "StarFix-update-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(work);
-        var download = Path.Combine(work, info.AssetName);
+        if (string.IsNullOrEmpty(info.DownloadUrl))
+            return new(false, "this release has no download for this system");
+        string? work = null;
         try
         {
+            string? target = null;
+            if (!OperatingSystem.IsWindows())
+            {
+                target = OperatingSystem.IsMacOS() ? MacBundlePath() : AppDir();
+                if (target is null)
+                    return new(false, "StarFix is not running from its StarFix.app bundle");
+                // Both systems swap the whole folder, so its parent must be writable.
+                var parent = Path.GetDirectoryName(target)!;
+                if (!CanWrite(parent))
+                    return new(false, $"StarFix can't write to {parent}");
+            }
+
+            work = Path.Combine(Path.GetTempPath(), "StarFix-update-" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(work);
+            var download = Path.Combine(work, info.AssetName);
             await UpdateService.DownloadInstallerAsync(info.DownloadUrl, download, progress, ct);
 
             if (OperatingSystem.IsWindows())
@@ -104,22 +108,22 @@ public static class UpdateInstaller
     }
 
     /// <summary>Where the restart script writes what it did, for Diagnostics.</summary>
-    public static string LogPath => Path.Combine(Path.GetTempPath(), "StarFix-update.log");
+    public static string LogPath => Path.Combine(ConfigService.AppDataDir, "logs", "update.log");
 
     static string MacScript(int pid, string bundle, string staged, string work, bool relaunch) => $$"""
         #!/bin/bash
         # StarFix update: wait for StarFix to quit, swap in the new StarFix.app, reopen it.
+        mkdir -p {{Q(Path.GetDirectoryName(LogPath)!)}}
         exec >> {{Q(LogPath)}} 2>&1
-        echo "$(date) StarFix update: waiting for process {{pid}}"
-        for i in $(seq 1 1200); do kill -0 {{pid}} 2>/dev/null || break; sleep 0.25; done
+        {{WaitForQuit(pid, work)}}
         B={{Q(bundle)}}
         rm -rf "$B.new" "$B.old"
         if ditto {{Q(staged)}} "$B.new" && mv "$B" "$B.old" && mv "$B.new" "$B"; then
             rm -rf "$B.old"; echo "$(date) installed $B"
+            {{(relaunch ? "open \"$B\"" : "echo \"relaunch skipped\"")}}
         else
             [ -d "$B" ] || mv "$B.old" "$B"; rm -rf "$B.new"; echo "$(date) FAILED; kept the old StarFix"
         fi
-        {{(relaunch ? "open \"$B\"" : "echo \"relaunch skipped\"")}}
         rm -rf {{Q(work)}}
         rm -f "$0"
         """;
@@ -127,18 +131,27 @@ public static class UpdateInstaller
     static string LinuxScript(int pid, string appDir, string staged, string work, bool relaunch) => $$"""
         #!/bin/bash
         # StarFix update: wait for StarFix to quit, copy the new files over the app folder, start it.
+        mkdir -p {{Q(Path.GetDirectoryName(LogPath)!)}}
         exec >> {{Q(LogPath)}} 2>&1
-        echo "$(date) StarFix update: waiting for process {{pid}}"
-        for i in $(seq 1 1200); do kill -0 {{pid}} 2>/dev/null || break; sleep 0.25; done
+        {{WaitForQuit(pid, work)}}
         A={{Q(appDir)}}
-        if cp -a {{Q(staged)}}/. "$A/"; then
-            chmod +x "$A/StarFix" "$A/PySolver/solve/solve" 2>/dev/null; echo "$(date) installed $A"
+        rm -rf "$A.new" "$A.old"
+        # Copy the new folder next to the old one, then swap; the old one stays until the new one is in place.
+        if cp -a {{Q(staged)}} "$A.new" && mv "$A" "$A.old" && mv "$A.new" "$A"; then
+            rm -rf "$A.old"; echo "$(date) installed $A"
+            {{(relaunch ? "(cd \"$A\" && nohup ./StarFix >/dev/null 2>&1 &)" : "echo \"relaunch skipped\"")}}
         else
-            echo "$(date) FAILED copying the new files into $A"
+            [ -d "$A" ] || mv "$A.old" "$A"; rm -rf "$A.new"; echo "$(date) FAILED; kept the old StarFix"
         fi
-        {{(relaunch ? "(cd \"$A\" && nohup ./StarFix >/dev/null 2>&1 &)" : "echo \"relaunch skipped\"")}}
         rm -rf {{Q(work)}}
         rm -f "$0"
+        """;
+
+    /// <summary>Waits up to 5 minutes for StarFix to quit; if it is still running, installs nothing.</summary>
+    static string WaitForQuit(int pid, string work) => $$"""
+        echo "$(date) StarFix update: waiting for process {{pid}}"
+        for i in $(seq 1 1200); do kill -0 {{pid}} 2>/dev/null || break; sleep 0.25; done
+        if kill -0 {{pid}} 2>/dev/null; then echo "$(date) StarFix did not quit; update not installed"; rm -rf {{Q(work)}}; rm -f "$0"; exit 1; fi
         """;
 
     /// <summary>The .app bundle StarFix runs from: .../StarFix.app/Contents/MacOS/ → .../StarFix.app.</summary>
@@ -164,9 +177,9 @@ public static class UpdateInstaller
         catch { return false; }
     }
 
-    static UpdateOutcome Fail(string work, string reason)
+    static UpdateOutcome Fail(string? work, string reason)
     {
-        try { Directory.Delete(work, true); } catch { }
+        try { if (work is not null) Directory.Delete(work, true); } catch { }
         return new(false, reason);
     }
 
