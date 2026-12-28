@@ -47,6 +47,10 @@ public partial class MainWindowViewModel : ViewModelBase
     /// upgrade handling (fixed AppId) takes it from there — no separate uninstall needed.</summary>
     public Action<string>? LaunchInstallerAndExit { get; set; }
 
+    /// <summary>Set by MainWindow (macOS/Linux) — starts the restart script that installs the
+    /// unpacked update once StarFix has quit, then quits.</summary>
+    public Action<string>? RestartToInstall { get; set; }
+
     public async Task RunStartupUpdateCheckAsync()
     {
         var info = await UpdateService.CheckAsync(AppVersion.Version);
@@ -94,42 +98,36 @@ public partial class MainWindowViewModel : ViewModelBase
         UpdateStatusText = "Downloading…";
         UpdateProgress = 0;
 
-        var destPath = Path.Combine(Path.GetTempPath(), _pendingUpdate.AssetName);
-        try
+        var progress = new Progress<(long done, long total)>(t =>
         {
-            var progress = new Progress<(long done, long total)>(t =>
+            if (t.total > 0)
             {
-                if (t.total > 0)
-                {
-                    UpdateProgress   = (double)t.done / t.total * 100;
-                    UpdateStatusText = $"Downloading… {t.done / 1_048_576.0:F1} MB / {t.total / 1_048_576.0:F1} MB";
-                }
-            });
-            await UpdateService.DownloadInstallerAsync(_pendingUpdate.DownloadUrl, destPath, progress, default);
-
-            // Run the installer only if it carries the maintainer's signature.
-            UpdateStatusText = "Checking the download…";
-            var (ok, reason) = await UpdateService.VerifyInstallerAsync(destPath, _pendingUpdate.SignatureUrl, _pendingUpdate.Version);
-            if (!ok)
-            {
-                try { File.Delete(destPath); } catch { }
-                IsUpdateDownloading = false;
-                UpdateStatusText = $"Update not installed: {reason}. Download it from the StarFix releases page on GitHub instead.";
-                IsUpdateMessageVisible = true;
-                SessionLogService.Write($"[Update] Refused {_pendingUpdate.AssetName}: {reason}");
-                return;
+                UpdateProgress   = (double)t.done / t.total * 100;
+                UpdateStatusText = $"Downloading… {t.done / 1_048_576.0:F1} MB / {t.total / 1_048_576.0:F1} MB";
             }
-
-            SessionLogService.Write("[Update] Signature verified; launching installer and exiting.");
-            UpdateStatusText = "Download complete — restarting to install…";
-            LaunchInstallerAndExit?.Invoke(destPath);
-        }
-        catch (Exception ex)
+        });
+        // Downloads, checks the signature and that it is the StarFix version announced, and on
+        // macOS/Linux unpacks it (UpdateInstaller). Nothing is installed if any check fails.
+        var outcome = await UpdateInstaller.PrepareAsync(_pendingUpdate, progress);
+        if (!outcome.Ok)
         {
             IsUpdateDownloading = false;
-            UpdateStatusText = $"Update download failed: {ex.Message}";
+            UpdateStatusText = $"Update not installed: {outcome.Reason}. Download it from the StarFix releases page on GitHub instead.";
             IsUpdateMessageVisible = true;
-            SessionLogService.Write($"[Update] Download failed: {ex}");
+            SessionLogService.Write($"[Update] Refused {_pendingUpdate.AssetName}: {outcome.Reason}");
+            return;
+        }
+
+        UpdateStatusText = "Update checked — restarting to install…";
+        if (outcome.InstallerPath is not null)
+        {
+            SessionLogService.Write("[Update] Signature verified; launching installer and exiting.");
+            LaunchInstallerAndExit?.Invoke(outcome.InstallerPath);
+        }
+        else
+        {
+            SessionLogService.Write($"[Update] Signature verified; restarting to install (log: {UpdateInstaller.LogPath}).");
+            RestartToInstall?.Invoke(outcome.RestartScript!);
         }
     }
 }

@@ -13,6 +13,13 @@ public static class WhatsNewData
 {
     public static readonly WhatsNewEntry[] All =
     [
+        new("2.0.1",
+        [
+            "Updates now install themselves on Mac and Linux too",
+        ],
+        [
+            "Every update is checked against the StarFix release signature",
+        ]),
         new("2.0.0",
         [
             "Much faster batches: frame-to-frame tracking, several files at once",

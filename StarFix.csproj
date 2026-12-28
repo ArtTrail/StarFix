@@ -6,6 +6,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\StarFix.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- Same as AppVersion.Version: the updater checks a macOS/Linux update's StarFix.dll version. -->
+    <Version>2.0.1</Version>
+    <Product>StarFix</Product>
   </PropertyGroup>
 
   <!-- Linux-only: the .NET runtime needs libicu for globalization support, which minimal

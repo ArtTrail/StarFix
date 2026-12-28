@@ -214,4 +214,20 @@ public static class SelfTest
         Console.WriteLine("--- diagnostics log ---");
         Console.WriteLine(SessionLogService.ReadAll());
     }
+
+    public static async Task RunUpdate(string apiUrl, string asVersion, bool relaunch)
+    {
+        SessionLogService.Initialize($"v{AppVersion.Version} (selftest-update)");
+        var info = await UpdateService.CheckAsync(asVersion, default, apiUrl);
+        Console.WriteLine(info is null ? "no update found" : $"update: {info.Version} {info.AssetName} sig={(info.SignatureUrl is null ? "none" : "yes")}");
+        if (info is null) return;
+        var outcome = await UpdateInstaller.PrepareAsync(info, null, relaunch);
+        Console.WriteLine($"prepare: {(outcome.Ok ? "OK" : "REFUSED")} {outcome.Reason}");
+        if (outcome.InstallerPath is not null) Console.WriteLine($"installer checked: {outcome.InstallerPath}");
+        if (outcome.RestartScript is not null)
+        {
+            UpdateInstaller.StartRestartScript(outcome.RestartScript);
+            Console.WriteLine($"restart script started; log: {UpdateInstaller.LogPath}");
+        }
+    }
 }

@@ -17,7 +17,7 @@ public class UpdateSignatureTests
     public void ReleaseWithSignatureIsPaired()
     {
         var json = File.ReadAllText(Fx("transitlab-v2.10.4-release.json"));
-        var info = UpdateService.ParseRelease(json, "2.10.3", "TransitLab-Setup-");
+        var info = UpdateService.ParseRelease(json, "2.10.3", v => $"TransitLab-Setup-v{v}.exe");
         Assert.NotNull(info);
         Assert.Equal("TransitLab-Setup-v2.10.4.exe", info!.AssetName);
         Assert.EndsWith("/TransitLab-Setup-v2.10.4.exe.sig", info.SignatureUrl);
@@ -27,7 +27,7 @@ public class UpdateSignatureTests
     public async Task UnsignedReleaseIsRefused()
     {
         var json = File.ReadAllText(Fx("starfix-v1.1.1-release.json"));
-        var info = UpdateService.ParseRelease(json, "1.1.0");
+        var info = UpdateService.ParseRelease(json, "1.1.0", v => $"StarFix-Setup-v{v}.exe");
         Assert.NotNull(info);
         Assert.Equal("StarFix-Setup-v1.1.1.exe", info!.AssetName);
         Assert.Null(info.SignatureUrl);
@@ -37,7 +37,7 @@ public class UpdateSignatureTests
 
     [Fact]
     public void NotNewerIsNoUpdate() =>
-        Assert.Null(UpdateService.ParseRelease(File.ReadAllText(Fx("starfix-v1.1.1-release.json")), "2.0.0"));
+        Assert.Null(UpdateService.ParseRelease(File.ReadAllText(Fx("starfix-v1.1.1-release.json")), "2.0.0", v => $"StarFix-Setup-v{v}.exe"));
 
     [Fact]
     public void SignedFileIsAccepted()
@@ -77,6 +77,37 @@ public class UpdateSignatureTests
         var (ok, reason) = UpdateService.CheckInstallerIdentity(tl, "2.10.4");
         Assert.False(ok);
         Assert.Contains("TransitLab", reason);
+    }
+
+    /// <summary>Each platform picks its own asset from the real StarFix v2.0.0 release JSON
+    /// (installer, both DMGs and the tarball, as the release build names them).</summary>
+    [Fact]
+    public void EachPlatformPicksItsOwnAsset()
+    {
+        var json = File.ReadAllText(Fx("starfix-v2.0.0-release.json"));
+        Assert.Equal("StarFix-Setup-v2.0.0.exe", UpdateService.ParseRelease(json, "1.1.1", v => $"StarFix-Setup-v{v}.exe")!.AssetName);
+        foreach (var n in new[] { "StarFix-v{0}-osx-arm64.dmg", "StarFix-v{0}-osx-x64.dmg", "StarFix-v{0}-linux-x64.tar.gz" })
+        {
+            var info = UpdateService.ParseRelease(json, "1.1.1", v => string.Format(n, v));
+            Assert.NotNull(info);
+            Assert.Equal(string.Format(n, "2.0.0"), info!.AssetName);
+            Assert.Null(info.SignatureUrl);                              // 2.0.0 signed only the installer
+            Assert.Equal("https://github.com/ArtTrail/StarFix/releases/tag/v2.0.0", info.ReleasePageUrl);
+        }
+        Assert.Equal("StarFix-Setup-v2.0.0.exe", UpdateService.AssetNameFor("2.0.0"));   // this test runs on Windows
+    }
+
+    /// <summary>A macOS/Linux update's StarFix.dll must be StarFix at the announced version:
+    /// the app built from this source (csproj Version = AppVersion.Version).</summary>
+    [Fact]
+    public void AppIdentityFromStarFixDll()
+    {
+        var dll = typeof(StarFix.AppVersion).Assembly.Location;
+        Assert.True(UpdateService.CheckAppIdentity(dll, StarFix.AppVersion.Version).Ok);
+        Assert.False(UpdateService.CheckAppIdentity(dll, "9.9.9").Ok);
+        var test = typeof(UpdateSignatureTests).Assembly.Location;     // another program's .dll
+        Assert.False(UpdateService.CheckAppIdentity(test, StarFix.AppVersion.Version).Ok);
+        Assert.False(UpdateService.CheckAppIdentity(Path.Combine(Path.GetTempPath(), "no-such", "StarFix.dll"), "2.0.1").Ok);
     }
 
     [Fact]
@@ -124,9 +155,9 @@ public class UpdateButtonTests
         vm.LaunchInstallerAndExit = p => launched = p;
         await vm.DownloadAndInstallUpdateCommand.ExecuteAsync(null);
         http.Stop();
-        var dest = Path.Combine(Path.GetTempPath(), name);
-        if (launched is null) Assert.False(File.Exists(dest), "a refused download is deleted");
-        else File.Delete(dest);
+        var left = Directory.GetFiles(Path.GetTempPath(), name, SearchOption.AllDirectories);
+        if (launched is null) Assert.Empty(left);                        // a refused download is deleted
+        else Directory.Delete(Path.GetDirectoryName(launched)!, true);
         return (launched, vm.UpdateStatusText);
     }
 

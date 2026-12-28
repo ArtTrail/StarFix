@@ -77,6 +77,15 @@ class Program
             SelfTest.RunBatchCancel(args[1], args[2], delayMs).GetAwaiter().GetResult();
             return;
         }
+        // Update self-test: the real update path (UpdateInstaller) against a release JSON at
+        // args[1] (a local server in tests), as if the running StarFix were version args[2].
+        // macOS/Linux: installs over this copy of StarFix after it exits; --no-relaunch skips
+        // reopening it. Windows: stops after the installer is checked, without running it.
+        if (args.Length > 2 && args[0] == "--selftest-update")
+        {
+            SelfTest.RunUpdate(args[1], args[2], relaunch: !Array.Exists(args, a => a == "--no-relaunch")).GetAwaiter().GetResult();
+            return;
+        }
         if (args.Length > 2 && args[0] == "--selftest-warm")
         {
             SelfTest.RunWarmSolver(args[1], args[2..]).GetAwaiter().GetResult();
