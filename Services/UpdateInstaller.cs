@@ -133,7 +133,11 @@ public static class UpdateInstaller
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add($"nohup /bin/bash {Q(script)} >/dev/null 2>&1 &");
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("bash did not start");
-        if (!p.WaitForExit(5000) || p.ExitCode != 0)
+        // bash -c "... &" only forks the script and returns at once. A timeout means it may still
+        // start: the caller then keeps the download (the script cleans up after itself).
+        if (!p.WaitForExit(5000))
+            throw new TimeoutException("the install step did not start in time");
+        if (p.ExitCode != 0)
             throw new InvalidOperationException("the install step did not start");
     }
 
@@ -149,11 +153,12 @@ public static class UpdateInstaller
     /// <summary>The restart script (bash; macOS and Linux). In order:
     /// 1. wait up to 5 min for this StarFix to quit, else install nothing;
     /// 2. take the per-install lock (mkdir is atomic), so two StarFix windows that each started
-    ///    an update install one at a time; a lock over 30 min old is from a killed script;
+    ///    an update install one at a time; wait up to 15 min (longer than steps 4-5 can take);
+    ///    a lock over 30 min old is from a killed script;
     /// 3. if the installed copy is already identical to this update (another window's script
     ///    installed it), stop;
     /// 4. wait up to 5 min for every other program running from the folder (another StarFix
-    ///    window, a solver) to quit, else install nothing;
+    ///    window, a solver) to quit, else install nothing and start StarFix again;
     /// 5. copy the new app next to the old one, then swap; the old one stays until the new one is
     ///    in place and is put back if any step fails;
     /// 6. start StarFix again (the new one, or the old one if the swap failed).</summary>
@@ -182,12 +187,13 @@ public static class UpdateInstaller
             echo "$(date) StarFix update: waiting for process {{pid}}"
             for i in $(seq 1 1200); do kill -0 {{pid}} 2>/dev/null || break; sleep 0.25; done
             if kill -0 {{pid}} 2>/dev/null; then echo "$(date) StarFix did not quit; update not installed"; finish 1; fi
-            for i in $(seq 1 1200); do mkdir "$LOCK" 2>/dev/null && { GOT=1; break; }
+            for i in $(seq 1 3600); do mkdir "$LOCK" 2>/dev/null && { GOT=1; break; }
                 [ -n "$(find "$LOCK" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$LOCK" 2>/dev/null; sleep 0.25; done
-            if [ $GOT != 1 ]; then echo "$(date) another update of $T did not finish; update not installed"; start_app; finish 1; fi
+            # The other update still holds the lock and will start StarFix itself: don't start one here.
+            if [ $GOT != 1 ]; then echo "$(date) another update of $T did not finish; update not installed"; finish 1; fi
             if diff -rq "$S" "$T" >/dev/null 2>&1; then echo "$(date) $T is already this version"; finish 0; fi
             for i in $(seq 1 1200); do busy || break; sleep 0.25; done
-            if busy; then echo "$(date) another StarFix is still running from $T; update not installed"; finish 1; fi
+            if busy; then echo "$(date) another StarFix is still running from $T; update not installed"; start_app; finish 1; fi
             rm -rf "$T.new" "$T.old"
             if {{copy}} && mv "$T" "$T.old" && mv "$T.new" "$T"; then
                 rm -rf "$T.old"; echo "$(date) installed $T"; start_app; finish 0
