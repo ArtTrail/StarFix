@@ -84,7 +84,7 @@ public static class UpdateInstaller
             if (!id.Ok) return Fail(work, id.Reason);
 
             var script = Path.Combine(work, "install.sh");
-            File.WriteAllText(script, Script(Environment.ProcessId, target!, staged, work, relaunch));
+            File.WriteAllText(script, Script(Environment.ProcessId, target!, staged, work, relaunch, LockTool()!));
             return new(true, "ok", RestartScript: script, WorkDir: work);
         }
         catch (Exception ex)
@@ -100,6 +100,8 @@ public static class UpdateInstaller
     /// and StarFix's settings must not live inside it (ConfigService's StarFixData fallback).</summary>
     public static string? CheckTarget(string target)
     {
+        if (!OperatingSystem.IsWindows() && LockTool() is null)
+            return OperatingSystem.IsMacOS() ? "this Mac has no lockf" : "this system has no flock (util-linux)";
         var parent = Path.GetDirectoryName(target);
         if (parent is null || !CanWrite(parent))
             return $"StarFix can't write to {parent}";
@@ -158,12 +160,19 @@ public static class UpdateInstaller
     /// <summary>Where the restart script writes what it did, for Diagnostics.</summary>
     public static string LogPath => Path.Combine(ConfigService.AppDataDir, "logs", "update.log");
 
+    /// <summary>The system file lock the install step runs under: flock (util-linux) on Linux,
+    /// lockf on macOS. The kernel releases it when its holder exits, however it exits.</summary>
+    static string? LockTool() =>
+        OperatingSystem.IsMacOS() ? (File.Exists("/usr/bin/lockf") ? "/usr/bin/lockf" : null)
+        : File.Exists("/usr/bin/flock") ? "/usr/bin/flock" : File.Exists("/bin/flock") ? "/bin/flock" : null;
+
     /// <summary>The restart script (bash; macOS and Linux). In order:
-    /// 1. wait up to 5 min for this StarFix to quit, else install nothing;
-    /// 2. take the per-install lock (mkdir is atomic), so two StarFix windows that each started
-    ///    an update don't both install: while one installs, the other stops; a lock whose script
-    ///    is no longer running is taken over;
-    /// 3. if the installed copy is already identical to this update (another window's script
+    /// 1. wait up to 5 min for this StarFix to quit, else install nothing; stop if StarFix
+    ///    cancelled the update or its files are gone;
+    /// 2. run the rest under the system file lock (StarFix's data folder, update.lock), so two
+    ///    StarFix windows that each started an update install one at a time; give up after 15 min
+    ///    (the holder is then still running, and starts StarFix itself);
+    /// 3. if the installed copy is already identical to this update (the other window's update
     ///    installed it), stop;
     /// 4. wait up to 5 min for every other program running from the folder (another StarFix
     ///    window, a solver) to quit, else install nothing and start StarFix again unless a
@@ -171,23 +180,24 @@ public static class UpdateInstaller
     /// 5. copy the new app next to the old one, then swap; the old one stays until the new one is
     ///    in place and is put back if any step fails;
     /// 6. start StarFix again (the new one, or the old one if the swap failed).</summary>
-    static string Script(int pid, string target, string staged, string work, bool relaunch)
+    static string Script(int pid, string target, string staged, string work, bool relaunch, string lockTool)
     {
         bool mac = OperatingSystem.IsMacOS();
-        // Programs running from the folder: macOS ps comm= is the executable's full path;
-        // Linux /proc/<pid>/exe links to it (other users' processes are unreadable and skipped).
+        // Programs running from the folder: macOS ps comm= is the executable's full path (-ww: not
+        // cut to a terminal width); Linux /proc/<pid>/exe links to it (other users' are skipped).
         string busy = mac
-            ? """busy() { ps -axo comm= | awk -v d="$T/" 'index($0,d)==1{f=1} END{exit !f}'; }"""
+            ? """busy() { ps -ww -axo comm= | awk -v d="$T/" 'index($0,d)==1{f=1} END{exit !f}'; }"""
             : """busy() { for e in /proc/[0-9]*/exe; do case "$(readlink "$e" 2>/dev/null)" in "$T"/*) return 0;; esac; done; return 1; }""";
-        // The lock holder is alive only if that process id is still a StarFix install script
-        // (its command line holds the work folder "StarFix-update-..."): a reused id doesn't count.
-        string holderAlive = mac
-            ? """holder_alive() { ps -p "$1" -o command= 2>/dev/null | grep -q "StarFix-update-"; }"""
-            : """holder_alive() { tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q "StarFix-update-"; }""";
         // A StarFix window (not just a solver) running from the folder.
         string appRunning = mac
-            ? """app_running() { ps -axo comm= | grep -Fxq "$T/Contents/MacOS/StarFix"; }"""
+            ? """app_running() { ps -ww -axo comm= | grep -Fxq "$T/Contents/MacOS/StarFix"; }"""
             : """app_running() { for e in /proc/[0-9]*/exe; do [ "$(readlink "$e" 2>/dev/null)" = "$T/StarFix" ] && return 0; done; return 1; }""";
+        // Run the locked part, waiting up to 15 min for the lock; exit code 75 if it never came.
+        // lockf(1): "-t seconds", exits EX_TEMPFAIL (75) on timeout, -k keeps the lock file;
+        // flock(1): "-w seconds", "-E code" sets the timeout exit code.
+        string locked = mac
+            ? $"""{Q(lockTool)} -k -t 900 "$LOCK" /bin/bash "$0" locked"""
+            : $"""{Q(lockTool)} -w 900 -E 75 "$LOCK" /bin/bash "$0" locked""";
         string copy = mac
             ? """ditto "$S" "$T.new" """
             : """cp -a "$S" "$T.new" && chmod 755 "$T.new/StarFix" "$T.new/PySolver/solve/solve" """;
@@ -198,32 +208,22 @@ public static class UpdateInstaller
             #!/bin/bash
             mkdir -p {{Q(Path.GetDirectoryName(LogPath)!)}}
             exec >> {{Q(LogPath)}} 2>&1
-            T={{Q(target)}}; S={{Q(staged)}}; W={{Q(work)}}; LOCK="$T.updating"; GOT=0
-            finish() { [ $GOT = 1 ] && rm -f "$LOCK"; rm -rf "$W"; exit "$1"; }
+            T={{Q(target)}}; S={{Q(staged)}}; W={{Q(work)}}; LOCK={{Q(Path.Combine(ConfigService.AppDataDir, "update.lock"))}}
+            finish() { rm -rf "$W"; exit "$1"; }
             start_app() { {{start}}; }
             {{busy}}
             {{appRunning}}
-            {{holderAlive}}
-            echo "$(date) StarFix update: waiting for process {{pid}}"
-            for i in $(seq 1 1200); do kill -0 {{pid}} 2>/dev/null || break; sleep 0.25; done
-            if kill -0 {{pid}} 2>/dev/null; then echo "$(date) StarFix did not quit; update not installed"; finish 1; fi
-            if [ -e "$W/cancel" ]; then echo "$(date) update cancelled by StarFix"; finish 1; fi
-            # The lock is a symlink to its script's process id, made in one step (ln -s fails if it
-            # exists). A live holder is installing this same release and starts StarFix itself, so
-            # this script stops. A holder that is gone (killed) is replaced: the stale link is
-            # renamed away (only one script's rename can succeed) and checked before it is deleted.
-            for i in 1 2 3 4 5; do
-                if ln -s "$$" "$LOCK" 2>/dev/null; then GOT=1; break; fi
-                h=$(readlink "$LOCK" 2>/dev/null) || continue
-                if holder_alive "$h"; then echo "$(date) another update of $T is installing it"; finish 0; fi
-                if mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null; then
-                    if [ "$(readlink "$LOCK.stale.$$")" = "$h" ]; then
-                        echo "$(date) took over the lock of an update that is no longer running"
-                    else ln -s "$(readlink "$LOCK.stale.$$")" "$LOCK" 2>/dev/null; fi
-                    rm -f "$LOCK.stale.$$"
-                fi
-            done
-            if [ $GOT != 1 ]; then echo "$(date) could not lock $T; update not installed"; app_running || start_app; finish 1; fi
+            if [ "$1" != locked ]; then
+                echo "$(date) StarFix update: waiting for process {{pid}}"
+                for i in $(seq 1 1200); do kill -0 {{pid}} 2>/dev/null || break; sleep 0.25; done
+                if kill -0 {{pid}} 2>/dev/null; then echo "$(date) StarFix did not quit; update not installed"; finish 1; fi
+                if [ -e "$W/cancel" ] || [ ! -d "$S" ]; then echo "$(date) update cancelled by StarFix"; finish 1; fi
+                {{locked}}
+                rc=$?
+                # The other update still holds the lock: it installs and starts StarFix itself.
+                if [ $rc = 75 ]; then echo "$(date) another update of $T did not finish; update not installed"; finish 1; fi
+                exit $rc
+            fi
             if diff -rq "$S" "$T" >/dev/null 2>&1; then echo "$(date) $T is already this version"; finish 0; fi
             for i in $(seq 1 1200); do busy || break; sleep 0.25; done
             if busy; then
