@@ -139,9 +139,10 @@ public partial class MainWindowViewModel : ViewModelBase
             try { UpdateInstaller.StartRestartScript(outcome.RestartScript!); }
             catch (Exception ex)
             {
-                // After a timeout the script may still start and use the download: it then waits
-                // for this StarFix to quit, which it won't, and installs nothing and cleans up.
-                if (ex is not TimeoutException) UpdateInstaller.Discard(outcome);
+                // After a timeout the script may still start: mark the update cancelled so it
+                // installs nothing and cleans up, instead of deleting files it may be using.
+                if (ex is TimeoutException) UpdateInstaller.Cancel(outcome);
+                else UpdateInstaller.Discard(outcome);
                 IsUpdateDownloading = false;
                 UpdateStatusText = $"Update not installed: {ex.Message}. Download it from the StarFix releases page on GitHub instead.";
                 IsUpdateMessageVisible = true;
