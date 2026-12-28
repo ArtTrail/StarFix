@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\StarFix.csproj" />
+    <None Include="fixtures\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

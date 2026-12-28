@@ -107,7 +107,20 @@ public partial class MainWindowViewModel : ViewModelBase
             });
             await UpdateService.DownloadInstallerAsync(_pendingUpdate.DownloadUrl, destPath, progress, default);
 
-            SessionLogService.Write("[Update] Download complete, launching installer and exiting.");
+            // Run the installer only if it carries the maintainer's signature.
+            UpdateStatusText = "Checking the download…";
+            var (ok, reason) = await UpdateService.VerifyInstallerAsync(destPath, _pendingUpdate.SignatureUrl, _pendingUpdate.Version);
+            if (!ok)
+            {
+                try { File.Delete(destPath); } catch { }
+                IsUpdateDownloading = false;
+                UpdateStatusText = $"Update not installed: {reason}. Download it from the StarFix releases page on GitHub instead.";
+                IsUpdateMessageVisible = true;
+                SessionLogService.Write($"[Update] Refused {_pendingUpdate.AssetName}: {reason}");
+                return;
+            }
+
+            SessionLogService.Write("[Update] Signature verified; launching installer and exiting.");
             UpdateStatusText = "Download complete — restarting to install…";
             LaunchInstallerAndExit?.Invoke(destPath);
         }

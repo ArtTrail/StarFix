@@ -1,0 +1,180 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using StarFix.Services;
+
+namespace StarFix.Tests;
+
+/// <summary>The updater runs a downloaded installer only if it carries the maintainer's signature.
+/// Inputs are real: GitHub "latest release" JSON captured from the API (StarFix v1.1.1, unsigned;
+/// TransitLab v2.10.4, with its .exe.sig asset), and a file signed by the real SignRelease tool
+/// with the real release key ("sign &lt;priv.pem&gt; &lt;file&gt;" → &lt;file&gt;.sig, 71-byte DER).</summary>
+public class UpdateSignatureTests
+{
+    static string Fx(string name) => Path.Combine(AppContext.BaseDirectory, "fixtures", "update", name);
+
+    [Fact]
+    public void ReleaseWithSignatureIsPaired()
+    {
+        var json = File.ReadAllText(Fx("transitlab-v2.10.4-release.json"));
+        var info = UpdateService.ParseRelease(json, "2.10.3", "TransitLab-Setup-");
+        Assert.NotNull(info);
+        Assert.Equal("TransitLab-Setup-v2.10.4.exe", info!.AssetName);
+        Assert.EndsWith("/TransitLab-Setup-v2.10.4.exe.sig", info.SignatureUrl);
+    }
+
+    [Fact]
+    public async Task UnsignedReleaseIsRefused()
+    {
+        var json = File.ReadAllText(Fx("starfix-v1.1.1-release.json"));
+        var info = UpdateService.ParseRelease(json, "1.1.0");
+        Assert.NotNull(info);
+        Assert.Equal("StarFix-Setup-v1.1.1.exe", info!.AssetName);
+        Assert.Null(info.SignatureUrl);
+        var (ok, _) = await UpdateService.VerifyInstallerAsync(Fx("signed-sample.bin"), info.SignatureUrl, info.Version);
+        Assert.False(ok);
+    }
+
+    [Fact]
+    public void NotNewerIsNoUpdate() =>
+        Assert.Null(UpdateService.ParseRelease(File.ReadAllText(Fx("starfix-v1.1.1-release.json")), "2.0.0"));
+
+    [Fact]
+    public void SignedFileIsAccepted()
+    {
+        var (ok, reason) = UpdateService.VerifyInstaller(Fx("signed-sample.bin"), File.ReadAllBytes(Fx("signed-sample.bin.sig")));
+        Assert.True(ok, reason);
+    }
+
+    [Fact]
+    public void ChangedFileIsRefused()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), "sf_sig_" + Guid.NewGuid().ToString("N") + ".bin");
+        try
+        {
+            var bytes = File.ReadAllBytes(Fx("signed-sample.bin"));
+            bytes[100] ^= 0x01;                                   // one bit changed
+            File.WriteAllBytes(tmp, bytes);
+            var (ok, _) = UpdateService.VerifyInstaller(tmp, File.ReadAllBytes(Fx("signed-sample.bin.sig")));
+            Assert.False(ok);
+        }
+        finally { File.Delete(tmp); }
+    }
+
+    static string Inst(string name) => Path.Combine(TestData.Dir("STARFIX_TEST_INSTALLERS")!, name);
+
+    /// <summary>Real installers: StarFix 2.0.0 built by installer\StarFix.iss and signed by
+    /// SignRelease, and TransitLab 2.10.4 with its genuine .sig from its GitHub release.</summary>
+    [DataFact("STARFIX_TEST_INSTALLERS")]
+    public void InstallerIdentity()
+    {
+        var sf = Inst("StarFix-Setup-v2.0.0.exe");
+        Assert.True(UpdateService.VerifyInstaller(sf, File.ReadAllBytes(sf + ".sig")).Ok);
+        Assert.True(UpdateService.CheckInstallerIdentity(sf, "2.0.0").Ok);
+        Assert.False(UpdateService.CheckInstallerIdentity(sf, "2.0.1").Ok);       // older build under a newer tag
+        var tl = Inst("TransitLab-Setup-v2.10.4.exe");
+        Assert.True(UpdateService.VerifyInstaller(tl, File.ReadAllBytes(tl + ".sig")).Ok);   // same key: signature alone passes
+        var (ok, reason) = UpdateService.CheckInstallerIdentity(tl, "2.10.4");
+        Assert.False(ok);
+        Assert.Contains("TransitLab", reason);
+    }
+
+    [Fact]
+    public void GarbageSignatureIsRefused()
+    {
+        var (ok, _) = UpdateService.VerifyInstaller(Fx("signed-sample.bin"), new byte[71]);
+        Assert.False(ok);
+    }
+}
+
+/// <summary>The real update button (MainWindowViewModel.DownloadAndInstallUpdate) against a local
+/// web server serving the installer and its signature: a signed installer is launched; one whose
+/// signature does not match, or with none, is deleted and never launched.</summary>
+public class UpdateButtonTests
+{
+    static string Fx(string name) => Path.Combine(AppContext.BaseDirectory, "fixtures", "update", name);
+
+    static async Task<(string? launched, string status)> Run(byte[] installer, byte[]? sig, string version = "9.9.9")
+    {
+        var port = new Random().Next(40000, 60000);
+        var prefix = $"http://localhost:{port}/";
+        using var http = new System.Net.HttpListener();
+        http.Prefixes.Add(prefix);
+        http.Start();
+        _ = Task.Run(async () =>
+        {
+            while (http.IsListening)
+            {
+                System.Net.HttpListenerContext ctx;
+                try { ctx = await http.GetContextAsync(); } catch { return; }
+                var body = ctx.Request.Url!.AbsolutePath.EndsWith(".sig") ? sig : installer;
+                if (body is null) ctx.Response.StatusCode = 404;
+                else { ctx.Response.ContentLength64 = body.Length; await ctx.Response.OutputStream.WriteAsync(body); }
+                ctx.Response.Close();
+            }
+        });
+
+        var name = $"StarFix-Setup-test-{Guid.NewGuid():N}.exe";
+        var info = new UpdateInfo(version, name, prefix + name, sig is null ? null : prefix + name + ".sig");
+        var vm = new StarFix.ViewModels.MainWindowViewModel();
+        typeof(StarFix.ViewModels.MainWindowViewModel)
+            .GetField("_pendingUpdate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(vm, info);
+        string? launched = null;
+        vm.LaunchInstallerAndExit = p => launched = p;
+        await vm.DownloadAndInstallUpdateCommand.ExecuteAsync(null);
+        http.Stop();
+        var dest = Path.Combine(Path.GetTempPath(), name);
+        if (launched is null) Assert.False(File.Exists(dest), "a refused download is deleted");
+        else File.Delete(dest);
+        return (launched, vm.UpdateStatusText);
+    }
+
+    static string Inst(string name) => Path.Combine(TestData.Dir("STARFIX_TEST_INSTALLERS")!, name);
+
+    [DataFact("STARFIX_TEST_INSTALLERS")]
+    public async Task SignedInstallerIsLaunched()
+    {
+        var sf = Inst("StarFix-Setup-v2.0.0.exe");
+        var (launched, status) = await Run(File.ReadAllBytes(sf), File.ReadAllBytes(sf + ".sig"), "2.0.0");
+        Assert.True(launched is not null, status);
+    }
+
+    /// <summary>The review's case: a genuinely signed TransitLab installer and its real .sig,
+    /// uploaded as a StarFix update.</summary>
+    [DataFact("STARFIX_TEST_INSTALLERS")]
+    public async Task OtherAppsSignedInstallerIsNotLaunched()
+    {
+        var tl = Inst("TransitLab-Setup-v2.10.4.exe");
+        var (launched, status) = await Run(File.ReadAllBytes(tl), File.ReadAllBytes(tl + ".sig"), "9.9.9");
+        Assert.Null(launched);
+        Assert.Contains("TransitLab", status);
+    }
+
+    /// <summary>An older (here: this) signed StarFix installer re-uploaded under a newer tag.</summary>
+    [DataFact("STARFIX_TEST_INSTALLERS")]
+    public async Task OlderSignedInstallerUnderNewerTagIsNotLaunched()
+    {
+        var sf = Inst("StarFix-Setup-v2.0.0.exe");
+        var (launched, status) = await Run(File.ReadAllBytes(sf), File.ReadAllBytes(sf + ".sig"), "2.0.1");
+        Assert.Null(launched);
+        Assert.StartsWith("Update not installed", status);
+    }
+
+    [Fact]
+    public async Task TamperedInstallerIsNotLaunched()
+    {
+        var bytes = File.ReadAllBytes(Fx("signed-sample.bin")); bytes[0] ^= 0x01;
+        var (launched, status) = await Run(bytes, File.ReadAllBytes(Fx("signed-sample.bin.sig")));
+        Assert.Null(launched);
+        Assert.StartsWith("Update not installed", status);
+    }
+
+    [Fact]
+    public async Task UnsignedInstallerIsNotLaunched()
+    {
+        var (launched, status) = await Run(File.ReadAllBytes(Fx("signed-sample.bin")), null);
+        Assert.Null(launched);
+        Assert.StartsWith("Update not installed", status);
+    }
+}
