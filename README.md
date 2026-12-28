@@ -15,7 +15,7 @@ Plate solving via Gaia DR3 + astroalign — a Windows desktop app that finds the
 - **Built-in Gaia catalog manager** with byte-exact integrity verification per downloaded file.
 - **Headless / command-line mode** (`StarFix.exe --solve <file> ...`) — lets another app or script trigger a solve without the GUI ever appearing.
 - **ASTAP-compatible mode** (`StarFix.exe --astap-compat`) — lets capture software with built-in ASTAP support (N.I.N.A. and similar) use StarFix instead, by pointing its ASTAP executable setting at StarFix.exe. Full setup steps in the in-app User Guide.
-- **Self-update checker** — checks GitHub releases on startup and via Help → Check for Updates.
+- **Self-update** — checks GitHub releases on startup and via Help → Check for Updates, and installs a signed update on Windows, macOS and Linux.
 - **Diagnostics log, User Guide, and Revision History** built into the app.
 
 ![Batch Solve window](docs/screenshots/batch-solve.png)
