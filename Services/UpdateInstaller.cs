@@ -164,8 +164,8 @@ public static class UpdateInstaller
 
     /// <summary>The system file lock the install step runs under: flock (util-linux) on Linux,
     /// lockf on macOS. The kernel releases it when its holder exits, however it exits.</summary>
-    static string? LockTool() => _lockTool.Value;
-    static readonly Lazy<string?> _lockTool = new(FindLockTool);
+    static string? LockTool() => _lockTool ??= FindLockTool();   // only a found tool is remembered
+    static string? _lockTool;
 
     /// <summary>Runs the lock tool once with the exact options the script uses, on a scratch
     /// file: util-linux flock before 2.26 (no -E) and busybox flock fail this and are refused.</summary>
@@ -216,10 +216,10 @@ public static class UpdateInstaller
     /// 1. wait up to 5 min for this StarFix to quit, else install nothing; stop if StarFix
     ///    cancelled the update or its files are gone;
     /// 2. run steps 3-6 under the system file lock "&lt;app&gt;.update.lock" (one per install), so
-    ///    two updates of the same StarFix run one at a time; give up after 15 min (the update
-    ///    holding the lock then starts StarFix itself);
+    ///    two updates of the same StarFix run one at a time; give up after 15 min and start
+    ///    StarFix unless it is open;
     /// 3. if the installed copy is already identical to this update (another update installed
-    ///    and started it), stop;
+    ///    it), start StarFix unless it is open, and stop;
     /// 4. wait up to 5 min for every other program running from the folder (another StarFix
     ///    window, a solver) to quit, else install nothing;
     /// 5. copy the new app next to the old one, then swap; the old one stays until the new one is
@@ -264,7 +264,7 @@ public static class UpdateInstaller
             if [ "$1" = locked ]; then
                 # Exit codes for the outer part: 0 installed, 10 already this version,
                 # 11 swap failed (old StarFix kept), 12 other programs still running.
-                if diff -rq "$S" "$T" >/dev/null 2>&1; then echo "$(date) $T is already this version"; exit 10; fi
+                if diff -rq "$S" "$T" >/dev/null 2>&1; then echo "$(date) $T is already this version"; app_running || start_app; exit 10; fi
                 for i in $(seq 1 1200); do busy || break; sleep 0.25; done
                 if busy; then echo "$(date) another StarFix is still running from $T; update not installed"; app_running || start_app; exit 12; fi
                 rm -rf "$T.new" "$T.old"
@@ -281,9 +281,7 @@ public static class UpdateInstaller
             rc=$?
             case $rc in
                 0|10|11|12) ;;
-                # The update holding the lock installs and starts StarFix itself.
-                75) echo "$(date) another update of $T did not finish; update not installed" ;;
-                # The lock step itself failed: nothing else will start StarFix.
+                75) echo "$(date) another update of $T did not finish; update not installed"; app_running || start_app ;;
                 *)  echo "$(date) the install step failed (exit $rc); update not installed"; app_running || start_app ;;
             esac
             rm -rf "$W"
