@@ -117,6 +117,7 @@ public static class UpdateInstaller
         exec >> {{Q(LogPath)}} 2>&1
         {{WaitForQuit(pid, work)}}
         B={{Q(bundle)}}
+        {{TakeLock("$B", work)}}
         rm -rf "$B.new" "$B.old"
         if ditto {{Q(staged)}} "$B.new" && mv "$B" "$B.old" && mv "$B.new" "$B"; then
             rm -rf "$B.old"; echo "$(date) installed $B"
@@ -125,6 +126,7 @@ public static class UpdateInstaller
             [ -d "$B" ] || mv "$B.old" "$B"; rm -rf "$B.new"; echo "$(date) FAILED; kept the old StarFix"
         fi
         rm -rf {{Q(work)}}
+        rmdir "$LOCK" 2>/dev/null
         rm -f "$0"
         """;
 
@@ -135,6 +137,7 @@ public static class UpdateInstaller
         exec >> {{Q(LogPath)}} 2>&1
         {{WaitForQuit(pid, work)}}
         A={{Q(appDir)}}
+        {{TakeLock("$A", work)}}
         rm -rf "$A.new" "$A.old"
         # Copy the new folder next to the old one, then swap; the old one stays until the new one is in place.
         if cp -a {{Q(staged)}} "$A.new" && mv "$A" "$A.old" && mv "$A.new" "$A"; then
@@ -144,6 +147,7 @@ public static class UpdateInstaller
             [ -d "$A" ] || mv "$A.old" "$A"; rm -rf "$A.new"; echo "$(date) FAILED; kept the old StarFix"
         fi
         rm -rf {{Q(work)}}
+        rmdir "$LOCK" 2>/dev/null
         rm -f "$0"
         """;
 
@@ -152,6 +156,17 @@ public static class UpdateInstaller
         echo "$(date) StarFix update: waiting for process {{pid}}"
         for i in $(seq 1 1200); do kill -0 {{pid}} 2>/dev/null || break; sleep 0.25; done
         if kill -0 {{pid}} 2>/dev/null; then echo "$(date) StarFix did not quit; update not installed"; rm -rf {{Q(work)}}; rm -f "$0"; exit 1; fi
+        """;
+
+    /// <summary>One update at a time per install (two StarFix windows can each start one):
+    /// mkdir is atomic, so the second script waits for the first, then installs its own copy.
+    /// A lock older than 30 minutes is left from a script that was killed, and is taken over.</summary>
+    static string TakeLock(string target, string work) => $$"""
+        LOCK="{{target}}.updating"
+        GOT=0
+        for i in $(seq 1 1200); do mkdir "$LOCK" 2>/dev/null && { GOT=1; break; }
+            [ -n "$(find "$LOCK" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$LOCK" 2>/dev/null; sleep 0.25; done
+        [ $GOT = 1 ] || { echo "$(date) could not lock {{target}}; update not installed"; rm -rf {{Q(work)}}; rm -f "$0"; exit 1; }
         """;
 
     /// <summary>The .app bundle StarFix runs from: .../StarFix.app/Contents/MacOS/ → .../StarFix.app.</summary>

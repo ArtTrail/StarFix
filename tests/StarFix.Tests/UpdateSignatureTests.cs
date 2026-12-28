@@ -151,11 +151,18 @@ public class UpdateButtonTests
 
     static async Task<(string? launched, string status)> Run(byte[] installer, byte[]? sig, string version = "9.9.9")
     {
-        var port = new Random().Next(40000, 60000);
-        var prefix = $"http://localhost:{port}/";
-        using var http = new System.Net.HttpListener();
-        http.Prefixes.Add(prefix);
-        http.Start();
+        // A random port can already be taken by another test's server: try others until one starts.
+        System.Net.HttpListener http = null!;
+        string prefix = "";
+        for (int attempt = 0; ; attempt++)
+        {
+            prefix = $"http://localhost:{Random.Shared.Next(40000, 60000)}/";
+            http = new System.Net.HttpListener();
+            http.Prefixes.Add(prefix);
+            try { http.Start(); break; }
+            catch (System.Net.HttpListenerException) when (attempt < 20) { http.Close(); }
+        }
+        using var _listener = http;
         _ = Task.Run(async () =>
         {
             while (http.IsListening)
